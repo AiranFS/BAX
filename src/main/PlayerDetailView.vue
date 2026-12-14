@@ -38,6 +38,11 @@ const averages = computed(() => playerAverages(fights.value));
 const preferenceSections = computed(() => unitPreferenceSections(fights.value));
 const now = useNow(60_000);
 const detail = ref<PlayerDetail | null>(null);
+const historicalWarnings = computed(() => {
+  const active = snapshot.value?.current?.labels[props.id] ?? [];
+  return detail.value?.observedWarnings?.split("、")
+    .filter(symbol => !active.some(tag => tag.symbol === symbol)).join("、");
+});
 const loading = ref(false);
 const missing = ref(false);
 const failure = ref<string | null>(null);
@@ -237,6 +242,7 @@ async function refresh(id: number, manual = true) {
           <PlayerBanBadge v-if="detail?.profile?.rank === -1" />
           <UnitPreferenceBadge :preference="preference" />
           <PlayerBadges page="profile" :row="archiveBadges(id, snapshot?.current, detail?.profile, detail?.traceCount)" />
+          <small v-if="historicalWarnings">{{ tr("曾标记 {0}", historicalWarnings) }}</small>
           <button v-if="detail" type="button" class="favorite" :aria-pressed="detail.isFavorite"
             :disabled="savingFavorites.has(id)" :aria-label="tr('收藏玩家')" :title="detail.isFavorite ? tr('取消收藏') : tr('收藏玩家')" @click="toggleFavorite">
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">

@@ -515,18 +515,25 @@ impl Session {
             if clock_tick && !self.dirty {
                 continue;
             }
-            let next_key = if self.log.ready {
-                crate::label_worker::Request::from_snapshot(&self.build_snapshot())
-            } else {
-                None
-            };
+            let snapshot = self.log.ready.then(|| self.build_snapshot());
+            let next_key = snapshot
+                .as_ref()
+                .and_then(crate::label_worker::Request::from_snapshot);
             let roster_changed = label_key != next_key;
             if recheck_labels || roster_changed {
                 label_tasks.abort_all();
                 label_seq += 1;
-                // 同一份名单重读归档时，保留已有结果直到新一轮扫描完成。
+                // 扫描暂停、结算和同局刷新保留战报证据；切局与重置日志时另行清空。
                 if roster_changed {
-                    self.labels.clear();
+                    if snapshot
+                        .as_ref()
+                        .and_then(|s| s.current.as_ref())
+                        .is_some_and(|m| {
+                            matches!(m.mode, crate::MatchMode::Pve | crate::MatchMode::Custom)
+                        })
+                    {
+                        self.labels.clear();
+                    }
                     self.inferred_parties.clear();
                     self.dirty = true;
                 }
@@ -714,6 +721,10 @@ impl Session {
             steam_id: record.as_ref().and_then(|r| r.steam_id.clone()),
             trace_count: record.as_ref().and_then(|r| r.trace_count),
             trace_checked_at: record.as_ref().and_then(|r| r.trace_checked_at),
+            observed_warnings: self
+                .store
+                .reference(&format!("player-warning/{id}"))?
+                .map(|r| r.raw),
             profile,
             fetched_at: record.as_ref().and_then(|r| r.fetched_at),
             first_seen_at: record.as_ref().and_then(|r| r.first_seen_at),
@@ -1346,6 +1357,7 @@ impl Session {
     }
 
     fn begin_match(&mut self, match_id: MatchId, live: bool) {
+        self.labels.clear();
         self.log_fetch_summary();
         // 不挂在上一场比赛的 span 下面
         self.match_span = tracing::info_span!(parent: None, "match", match_id = %match_id);
@@ -1615,6 +1627,7 @@ impl Session {
     }
 
     fn reset_match_state(&mut self) {
+        self.labels.clear();
         self.replay = None;
         self.log_fetch_summary();
         self.match_span = tracing::Span::none();

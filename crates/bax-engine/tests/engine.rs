@@ -554,6 +554,66 @@ fn is_current_profile(snapshot: &Snapshot, id: u64) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn warning_survives_settlement_but_not_a_new_match() {
+    let fx = Fixture::new().await;
+    fx.serve_profiles().await;
+    let data = (101..=110)
+        .map(|id| {
+            (
+                id.to_string(),
+                serde_json::json!({
+                    "Id": id, "TeamId": i64::from(id > 105),
+                    "TotalSpawnedUnitScore": if id == 101 { 7315 } else { 4000 },
+                    "TotalRefundedUnitScore": 1150,
+                    "UnitData": {"a":{"Id":190,"SpawnTime":1700000001,"Cost":100}}
+                }),
+            )
+        })
+        .collect::<serde_json::Map<_, _>>();
+    let raw = serde_json::json!({"matchInfo":{
+        "StartTime":1700000000,"EndTime":1700000849,"TotalPlayTimeInSec":849,"Data":data
+    }});
+    Store::open(&fx.store_path())
+        .unwrap()
+        .save_report(
+            MatchId(10155539),
+            &raw.to_string(),
+            bax_store::ReportMeta::default(),
+            ts("18:50:00.000"),
+        )
+        .unwrap();
+    fx.append(&match_in_progress(9_000_001));
+    let engine = fx.start();
+    let has_warning = |s: &Snapshot| {
+        s.current
+            .as_ref()
+            .and_then(|m| m.labels.get(&PlayerId(101)))
+            .is_some_and(|tags| {
+                tags.iter()
+                    .any(|t| t.symbol == "挂" && t.detail.contains("6395"))
+            })
+    };
+    wait_for(&engine, "实时异常", has_warning).await;
+    fx.append(&match_ended(9_000_001, "18:55:30.000"));
+    let ended = wait_for(&engine, "结算", |s| {
+        s.current.as_ref().is_some_and(|m| m.phase == Phase::Ended)
+    })
+    .await;
+    assert!(has_warning(&ended), "结算应保留本局的异常详情");
+    fx.append(&waiting_room(9_000_002, "18:56:00.000"));
+    let next = wait_for(&engine, "下一局", |s| {
+        s.current
+            .as_ref()
+            .is_some_and(|m| m.match_id == MatchId(9_000_002))
+    })
+    .await;
+    assert!(!has_warning(&next));
+    let detail = engine.player_detail(PlayerId(101)).await.unwrap().unwrap();
+    assert_eq!(detail.observed_warnings.as_deref(), Some("挂"));
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn backfill_of_a_finished_match_makes_no_requests() {
     let fx = Fixture::new().await;
     fx.serve_profiles().await;

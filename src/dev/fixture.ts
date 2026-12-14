@@ -202,6 +202,7 @@ export function fixtureDetail(id: number): PlayerDetail | null {
     steamId: `76561190000000${String(p.id).padStart(3, "0")}`,
     traceCount: p.traceCount,
     traceCheckedAt: p.traceCount == null ? null : now - 30_000,
+    observedWarnings: id === 103 ? "挂" : null,
     profile: p.profile,
     fetchedAt: p.profileFetchedAt,
     firstSeenAt: now - 120 * day,

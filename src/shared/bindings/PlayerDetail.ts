@@ -40,4 +40,4 @@ matches: Array<EncounterRow>,
 /**
  * 这是本机玩家自己。
  */
-isSelf: boolean, isFavorite: boolean, traceCount: number | null, traceCheckedAt: Timestamp | null, coPlayers: Array<CoPlayer>, };
+isSelf: boolean, isFavorite: boolean, traceCount: number | null, traceCheckedAt: Timestamp | null, observedWarnings: string | null, coPlayers: Array<CoPlayer>, };

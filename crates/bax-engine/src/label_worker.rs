@@ -187,7 +187,7 @@ pub(crate) async fn scan(
     online: bool,
 ) {
     let Ok(mut store) = Store::open(&path) else {
-        let _ = tx.send(Update::Labels(seq, Labels::new(), Vec::new()));
+        tracing::warn!("标签扫描无法打开归档，保留上次结果");
         return;
     };
     let mut local = BTreeMap::new();
