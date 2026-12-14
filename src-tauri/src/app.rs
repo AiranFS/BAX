@@ -25,6 +25,7 @@ pub const MAIN_LABEL: &str = "main";
 pub struct AppStatus {
     pub notice: Option<crate::notices::Notice>,
     pub ban_monitor_enabled: bool,
+    pub ban_monitor_all: bool,
     pub update: crate::updater::UpdateStatus,
     /// 系统观测到的显示且未最小化状态；不表示未被其他窗口遮挡。
     pub overlay_visible: bool,

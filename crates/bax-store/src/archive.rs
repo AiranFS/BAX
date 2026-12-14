@@ -287,10 +287,14 @@ impl Store {
         let condition = match filter {
             "favorite" => "is_favorite = 1",
             "noted" => "has_note = 1",
-            "abnormal" => {
-                "observed_warnings IS NOT NULL OR trace_count > 0
-                OR (level < 30 AND rating > 2000) OR (level < 50 AND rating > 2500)"
-            }
+            "abnormal" => "observed_warnings IS NOT NULL OR trace_count > 0 OR suspected_smurf",
+            "abnormal:挂" => "instr(observed_warnings, '挂') > 0",
+            "abnormal:疑" => "instr(observed_warnings, '疑') > 0",
+            "abnormal:远" => "instr(observed_warnings, '远') > 0",
+            "abnormal:效" => "instr(observed_warnings, '效') > 0",
+            "abnormal:空" => "instr(observed_warnings, '空') > 0",
+            "abnormal:标" => "trace_count > 0",
+            "abnormal:小" => "suspected_smurf",
             "encountered" => "encounters > 0",
             "rated" => "rating IS NOT NULL",
             _ => "1 = 1",
@@ -304,7 +308,8 @@ impl Store {
                     EXISTS (SELECT 1 FROM settings WHERE key = 'players.favorite.' || p.id) AS is_favorite,
                     EXISTS (SELECT 1 FROM match_players mp WHERE mp.match_id = ?7 AND mp.player_id = p.id
                             AND mp.team IN ('alpha', 'bravo') AND mp.player_id IS NOT ?5) AS in_match,
-                    p.trace_count, w.raw AS observed_warnings, p.rank
+                    p.trace_count, w.raw AS observed_warnings, p.rank,
+                    ((p.level < 30 AND p.rating > 2000) OR (p.level < 50 AND p.rating > 2500)) AS suspected_smurf
              FROM players p
              LEFT JOIN settings v ON v.key = 'players.viewed.' || p.id
              LEFT JOIN reference_data w ON w.key = 'player-warning/' || p.id
@@ -661,6 +666,49 @@ mod tests {
         assert_eq!(ash.rating, Some(2100.0));
         assert_eq!(ash.encounters, 2);
         assert!(!ash.has_note);
+    }
+
+    #[test]
+    fn abnormal_tag_filters_before_paging_and_combines_with_search() -> Result<()> {
+        let mut store = sample();
+        store.set_reference("player-warning/201", "挂、远、空", t(1))?;
+        store.set_reference("player-warning/301", "疑、效、空", t(1))?;
+        store.save_trace_count(PlayerId(301), 2, t(1))?;
+        store.save_profile(
+            &ProfileUpdate {
+                id: PlayerId(700),
+                name: Some("Swift".into()),
+                steam_id: None,
+                level: Some(12),
+                rating: Some(2100.0),
+                rank: None,
+                rating_games: None,
+                raw_json: "{}".into(),
+            },
+            t(2),
+        )?;
+        let ids = |q: &str, tag: &str, offset| -> Result<Vec<u64>> {
+            Ok(store
+                .search_players_filtered(q, 1, offset, "recent", &format!("abnormal:{tag}"), None)?
+                .into_iter()
+                .map(|p| p.id.get())
+                .collect())
+        };
+        for (tag, id) in [
+            ("挂", 201),
+            ("疑", 301),
+            ("远", 201),
+            ("效", 301),
+            ("标", 301),
+            ("小", 700),
+        ] {
+            assert_eq!(ids("", tag, 0)?, [id], "{tag}");
+            assert!(ids("", tag, 1)?.is_empty());
+        }
+        assert_eq!(ids("", "空", 1)?, [201]);
+        assert_eq!(ids("dune", "空", 0)?, [201]);
+        assert!(ids("301", "远", 0)?.is_empty());
+        Ok(())
     }
 
     #[test]

@@ -430,10 +430,12 @@ export function installMock(options: { locked?: boolean; collapsed?: boolean; pl
   let overlayLocked = options.locked ?? false;
   const airState = params.has("noair") ? null : previewAir();
   let banMonitorEnabled = false;
+  let banMonitorAll = false;
   let demoNotice = params.has("notice");
   const appStatus = () => ({
     banMonitorEnabled,
-    notice: demoNotice ? { id: "dev-notice", kind: "bans", checkedAt: 1796853600, players: [[103, "Cypress"]] } : null,
+    banMonitorAll,
+    notice: demoNotice ? { id: "dev-notice", kind: "bans", checkedAt: 1796853600, players: [[201, "Dune"]] } : null,
     windowCaptureAvailable: false,
     update: { currentVersion: "0.2.0", canInstall: true, automatic: localStorage.getItem("bax.dev.automaticUpdates") !== "false", build: "安装版", state: "available", version: "0.2.1", notes: "预览数据：常用专精与自动更新。", downloaded: 0, total: null, message: "发现新版本 0.2.1" },
     overlayVisible: true,
@@ -517,8 +519,8 @@ export function installMock(options: { locked?: boolean; collapsed?: boolean; pl
         return appStatus();
       case "ban_history":
         return emptyPlayers ? [] : [
-          { id: 103, name: "Cypress", checkedAt: 1796853600 },
-          { id: 101, name: "Ash", checkedAt: null },
+          { id: 201, name: "Dune", checkedAt: 1796853600 },
+          ...(banMonitorAll ? [{ id: 101, name: "Ash", checkedAt: null }] : []),
         ];
       case "data_transfer": {
         const { action, english } = args as { action: string; english: boolean };
@@ -529,6 +531,7 @@ export function installMock(options: { locked?: boolean; collapsed?: boolean; pl
       }
       case "set_ban_monitor":
         banMonitorEnabled = Boolean((args as { enabled: boolean }).enabled);
+        banMonitorAll = Boolean((args as { allBans: boolean }).allBans);
         void emit("bax://app", appStatus());
         return null;
       case "notice_presented":
@@ -807,11 +810,15 @@ export function installMock(options: { locked?: boolean; collapsed?: boolean; pl
           .map(p => ({ ...p, lastSeenAt: Math.max(emptyPlayers ? 0 : p.lastSeenAt ?? 0, viewedAt.get(p.id) ?? 0) || null,
             encounters: emptyPlayers ? 0 : p.encounters }))
           .filter(p => {
+            if (filter === "abnormal" || filter.startsWith("abnormal:")) {
+              const tags = p.observedWarnings?.split("、") ?? [];
+              if ((p.traceCount ?? 0) > 0) tags.push("标");
+              if (p.level != null && p.rating != null && ((p.level < 30 && p.rating > 2000) || (p.level < 50 && p.rating > 2500))) tags.push("小");
+              return filter === "abnormal" ? tags.length > 0 : tags.includes(filter.slice("abnormal:".length));
+            }
             switch (filter) {
               case "favorite": return p.isFavorite;
               case "noted": return p.hasNote;
-              case "abnormal": return !!p.observedWarnings || (p.traceCount ?? 0) > 0 ||
-                (p.level != null && p.rating != null && ((p.level < 30 && p.rating > 2000) || (p.level < 50 && p.rating > 2500)));
               case "rated": return p.rating != null;
               case "encountered": return p.encounters > 0;
               default: return true;

@@ -10,6 +10,25 @@ const {
 } = loadTs('../src/shared/appearance.ts');
 const { skins } = loadTs('../src/shared/skins.ts');
 
+test('previous warning badges require an explicit opt-in, including for existing settings', () => {
+  const { displaySettings, displaySettingsKey } = loadTs('../src/shared/player-display.ts');
+  const saved = value => displaySettings({ ui: { [displaySettingsKey]: value } });
+  assert.equal(displaySettings({ ui: {} }).showPreviousTags, false);
+  assert.equal(saved({ rating: 'both' }).showPreviousTags, false);
+  assert.equal(saved({ showPreviousTags: 'false' }).showPreviousTags, false);
+  assert.equal(saved({ showPreviousTags: true }).showPreviousTags, true);
+});
+
+test('previous badges leave current tags solid and follow page visibility', () => {
+  const { displaySettings, displaySettingsKey, previousTags } = loadTs('../src/shared/player-display.ts');
+  const settings = displaySettings({ ui: { [displaySettingsKey]: { showPreviousTags: true,
+    hidden: ['效'], pages: { sidebar: { placements: { 空: 'hidden' } } } } } });
+  const tags = (config, page) => previousTags(config, page, '挂、远、效、空、远', [{ symbol: '挂' }]);
+  assert.deepEqual(tags(settings, 'sidebar'), ['远']);
+  assert.deepEqual(tags(settings, 'profile'), ['远', '空']);
+  assert.deepEqual(tags({ ...settings, showPreviousTags: false }, 'profile'), []);
+});
+
 test('existing player rating choices survive migration, ignoring legacy boolean switches', async () => {
   const { ratingMode } = loadTs('../src/shared/player-display.ts');
   const snapshot = { ui: {

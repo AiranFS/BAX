@@ -57,7 +57,7 @@ onUnmounted(() => document.removeEventListener("visibilitychange", present));
         <small>{{ tr("BAX 公告") }}</small>
         <button class="notice-close" type="button" :aria-label="tr('关闭公告')" :title="tr('关闭公告')" :disabled="marking" @click="dismiss">×</button>
       </header>
-      <h2 id="special-title">{{ shown.kind === 'release' ? displayLabel(shown.title) : tr("已收录玩家的封禁状态有变化") }}</h2>
+      <h2 id="special-title">{{ shown.kind === 'release' ? displayLabel(shown.title) : tr("新增封禁提醒") }}</h2>
       <p v-if="shown.kind === 'release'">{{ displayLabel(shown.text) }}</p>
       <template v-else>
         <p>{{ tr("以下玩家新出现在 BATrace 公开封禁榜。") }}</p>

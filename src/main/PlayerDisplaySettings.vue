@@ -18,13 +18,19 @@ defineEmits<{ forecast: [event: Event] }>();
 const showHistory = ref(false);
 const history = shallowRef<BanReminder[]>([]);
 const loadingHistory = ref(false);
+let historyRequest = 0;
 async function loadHistory() {
   if (!showHistory.value) return;
+  const request = ++historyRequest;
   loadingHistory.value = true;
   failure.value = "";
-  try { history.value = await commands.banHistory(); }
-  catch (error) { failure.value = errorText(error); }
-  finally { loadingHistory.value = false; }
+  history.value = [];
+  try {
+    const rows = await commands.banHistory();
+    if (request === historyRequest) history.value = rows;
+  }
+  catch (error) { if (request === historyRequest) failure.value = errorText(error); }
+  finally { if (request === historyRequest) loadingHistory.value = false; }
 }
 async function openBanList() {
   failure.value = "";
@@ -32,13 +38,15 @@ async function openBanList() {
   catch (error) { failure.value = errorText(error); }
 }
 const appStatus = useAppStatus();
-watch(() => appStatus.value?.notice?.id, loadHistory);
-async function toggleBanMonitor(event: Event) {
+watch([() => appStatus.value?.notice?.id, () => appStatus.value?.banMonitorAll], loadHistory);
+async function toggleBanMonitor(event: Event, key: "banMonitorEnabled" | "banMonitorAll") {
+  if (!appStatus.value) return;
   const input = event.target as HTMLInputElement;
+  const next = { ...appStatus.value, [key]: input.checked };
   saving.value = true;
   failure.value = "";
-  try { await commands.setBanMonitor(input.checked); }
-  catch (e) { input.checked = appStatus.value?.banMonitorEnabled ?? false; failure.value = errorText(e); }
+  try { await commands.setBanMonitor(next.banMonitorEnabled, next.banMonitorAll); }
+  catch (e) { input.checked = appStatus.value[key]; failure.value = errorText(e); }
   finally { saving.value = false; }
 }
 const form = shallowRef(displaySettings(snapshot.value));
@@ -130,6 +138,12 @@ const exampleCard = computed(() => {
               <small v-else>{{ badgeSymbol(group.symbols[0]) }} · BATrace</small>
             </div>
             <div class="group">
+              <label class="group-toggle"><input type="checkbox" :checked="form.showPreviousTags"
+                aria-describedby="previous-tags-description" @change="save({ ...form, showPreviousTags: !form.showPreviousTags })" />{{ tr("曾标记") }}</label>
+              <small id="previous-tags-description"><span class="sample-badge previous" aria-hidden="true">{{ badgeSymbol("疑") }}</span>
+                {{ tr("玩家列表和档案中用虚线框显示历史标签") }}</small>
+            </div>
+            <div class="group">
               <label class="group-toggle" :title="tr('场均出兵价值占比超过兵种高值门槛时显示。多项超过时，取占比与门槛比值最高的一项。')"><input type="checkbox" :checked="enabled('unitPreference')" @change="toggle(['unitPreference'], $event)" />{{ tr("单位偏好") }}</label>
               <small>{{ tr("兵种标签") }}</small>
             </div>
@@ -176,7 +190,9 @@ const exampleCard = computed(() => {
       <div class="page-exceptions">
         <div class="ban-controls">
           <label class="group-toggle"><input type="checkbox" :checked="appStatus?.banMonitorEnabled ?? false" :disabled="!appStatus"
-            aria-describedby="ban-monitor-description" @change="toggleBanMonitor" />{{ tr("封禁监测") }}</label>
+            aria-describedby="ban-monitor-description" @change="toggleBanMonitor($event, 'banMonitorEnabled')" />{{ tr("封禁监测") }}</label>
+          <label class="group-toggle"><input type="checkbox" :checked="appStatus?.banMonitorAll ?? false" :disabled="!appStatus"
+            aria-describedby="ban-monitor-description" @change="toggleBanMonitor($event, 'banMonitorAll')" />{{ tr("监测全部封禁榜") }}</label>
           <button type="button" :aria-expanded="showHistory" aria-controls="ban-history" @click="showHistory = !showHistory; loadHistory()">
             {{ tr("本机封禁记录") }}
           </button>
@@ -187,7 +203,10 @@ const exampleCard = computed(() => {
             </svg>
           </button>
         </div>
-        <p id="ban-monitor-description" class="mode-hint">{{ tr("每 6 小时与 BATrace 公开封禁榜对照。首次同步只建立基线；已收录玩家新上榜时，在对局外提醒一次。") }}</p>
+        <p id="ban-monitor-description" class="mode-hint">
+          {{ appStatus?.banMonitorAll ? tr("提醒和记录涵盖全榜玩家。") : tr("仅提醒和显示本机有同场记录的玩家。") }}
+          {{ tr("开启监测后每 6 小时检查一次 BATrace 封禁榜。首次只建立基线，此后有玩家新上榜时在对局外提醒一次。") }}
+        </p>
         <div v-if="showHistory" id="ban-history" :aria-busy="loadingHistory">
           <p v-if="loadingHistory" class="hint" role="status">{{ tr("正在读取封禁记录…") }}</p>
           <template v-else-if="history.length">
@@ -201,7 +220,7 @@ const exampleCard = computed(() => {
               </li>
             </ul>
           </template>
-          <p v-else-if="!failure" class="hint" role="status">{{ tr("本机还没有封禁提醒记录。") }}</p>
+          <p v-else-if="!failure" class="hint" role="status">{{ tr("当前范围内暂无封禁提醒记录。") }}</p>
         </div>
       </div>
     </fieldset>
@@ -233,7 +252,7 @@ h4 { margin:0; }
 .groups { margin-top:10px; }
 .group { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:baseline; gap:8px; border-top:1px solid var(--bax-border); padding:7px 0; }
 .group-toggle, .members label { display:inline-flex; align-items:center; gap:7px; cursor:pointer; }
-.group input { accent-color:var(--bax-accent); margin:0; }
+.group input, .ban-controls input { accent-color:var(--bax-accent); margin:0; }
 .group small, .group summary { text-align:right; color:var(--bax-muted); }
 .group summary, .page-exceptions summary { cursor:pointer; }
 .members { display:grid; gap:7px; margin-top:7px; }
@@ -246,6 +265,7 @@ h4 { margin:0; }
 .sample-row strong { margin-inline-end:5px; }
 .sample-badge { display:inline-grid; place-items:center; width:1.45em; height:1.45em; border:1px solid currentColor; border-radius:3px; color:var(--bax-badge); font-size:.86em; line-height:1; }
 .sample-badge[data-kind="车"] { color:var(--bax-info); }
+.sample-badge.previous { border-style:dashed; margin-inline-end:4px; }
 .sample-badge[data-kind="unitPreference"] { color:var(--bax-unit-preference); }
 .sample-card { display:flex; gap:8px; border-top:1px solid var(--bax-border); padding-top:7px; margin:8px 0 0; }
 .sample-card span { flex:none; }

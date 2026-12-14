@@ -46,6 +46,7 @@ export type DataAction = "open" | "export" | "import" | "relocate";
 export interface AppStatus {
   notice: SpecialNotice | null;
   banMonitorEnabled: boolean;
+  banMonitorAll: boolean;
   update: {
     currentVersion: string; canInstall: boolean; automatic: boolean; build: string;
     state: string; version: string | null; notes: string | null;
@@ -134,7 +135,7 @@ export interface SourceCheck {
 export const commands = {
   banHistory: () => invoke<BanReminder[]>("ban_history"),
   dataTransfer: (action: DataAction) => invoke<string | null>("data_transfer", { action, english: getLocale() === "en" }),
-  setBanMonitor: (enabled: boolean) => invoke<void>("set_ban_monitor", { enabled }),
+  setBanMonitor: (enabled: boolean, allBans: boolean) => invoke<void>("set_ban_monitor", { enabled, allBans }),
   noticePresented: (id: string) => invoke<void>("notice_presented", { id }),
   getGameAutostart: () => invoke<boolean>("get_game_autostart"),
   setGameAutostart: (enabled: boolean) => invoke<void>("set_game_autostart", { enabled }),

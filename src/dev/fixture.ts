@@ -172,6 +172,9 @@ export const fixtureSnapshot: Snapshot = {
   archive: { pending: 1, lastArchived: 8999963, seq: 3, recentReports: [8999963], reportSeq: 1, contextSeq: 0, resetSeq: 0, playerRevisions: {} },
 };
 
+// 101 同时带有本局和历史标记，204 只有历史标记。
+const pastWarnings: Record<number, string> = { 101: "疑、远", 102: "效", 103: "挂", 201: "挂", 204: "空" };
+
 /** 玩家档案：用快照里的玩家拼一份，加上虚构的历史与同场记录。 */
 export function fixtureDetail(id: number): PlayerDetail | null {
   const p = players.find((x) => x.id === id);
@@ -202,7 +205,7 @@ export function fixtureDetail(id: number): PlayerDetail | null {
     steamId: `76561190000000${String(p.id).padStart(3, "0")}`,
     traceCount: p.traceCount,
     traceCheckedAt: p.traceCount == null ? null : now - 30_000,
-    observedWarnings: id === 103 ? "挂" : null,
+    observedWarnings: pastWarnings[id] ?? null,
     profile: p.profile,
     fetchedAt: p.profileFetchedAt,
     firstSeenAt: now - 120 * day,
@@ -234,8 +237,7 @@ export function fixtureHits(query: string): PlayerHit[] {
       rank: p.profile?.rank ?? null,
       level: p.profile?.level ?? null,
       traceCount: p.traceCount,
-      observedWarnings: fixtureSnapshot.current?.labels[p.id]?.map(tag => tag.symbol)
-        .filter(symbol => ["挂", "疑", "远", "效", "空"].includes(symbol)).join("、") || null,
+      observedWarnings: pastWarnings[p.id] ?? null,
       lastSeenAt: now - 600_000,
       encounters: p.encounters.total,
       hasNote: p.note != null,

@@ -19,7 +19,7 @@ import SidebarIdentity from "./SidebarIdentity.vue";
 import PlayerBanBadge from "./PlayerBanBadge.vue";
 import PlayerRatingBadge from "../shared/PlayerRatingBadge.vue";
 import { usePlayerRatings } from "../shared/usePlayerRatings";
-import { shown } from "../shared/player-display";
+import { badgeNames, badgeSymbol, shown, warningSymbols } from "../shared/player-display";
 
 const now = useNow(60_000);
 const query = ref("");
@@ -40,6 +40,11 @@ function memoryChanged(e: StorageEvent) {
 }
 const sort = ref("recent");
 const filter = ref("all");
+const abnormalTags = [...warningSymbols, "标", "小"];
+const tag = ref("");
+const activeFilter = computed(() => filter.value === "abnormal" && tag.value
+  ? `abnormal:${tag.value}` : filter.value);
+watch(filter, () => { tag.value = ""; });
 const busy = ref(true);
 const more = ref(false);
 const PAGE = 80;
@@ -68,7 +73,7 @@ async function search(append = false, count = PAGE) {
     // 收藏可能移动跨页记录，从头重读当前已显示的范围。
     while (result.length < count) {
       const limit = Math.min(500, count - result.length);
-      const page = await commands.searchPlayers(query.value, limit, sort.value, filter.value, offset + result.length);
+      const page = await commands.searchPlayers(query.value, limit, sort.value, activeFilter.value, offset + result.length);
       if (ticket !== latest) return;
       result.push(...page);
       if (page.length < limit) break;
@@ -86,7 +91,7 @@ async function search(append = false, count = PAGE) {
   }
 }
 
-watch([query, sort, filter], () => {
+watch([query, sort, activeFilter], () => {
   ++latest;
   busy.value = true;
   window.clearTimeout(timer);
@@ -151,8 +156,13 @@ function title(hit: PlayerHit): string {
             <option value="rated">{{ tr("有 ELO") }}</option>
           </select></label>
           <label>{{ tr("排序") }}<select v-model="sort"><option value="recent">{{ tr("最近见过") }}</option><option value="encounters">{{ tr("同场最多") }}</option><option value="ratingDesc">{{ tr("ELO 从高到低") }}</option><option value="ratingAsc">{{ tr("ELO 从低到高") }}</option><option value="name">{{ tr("名字") }}</option></select></label>
+          <label v-if="filter === 'abnormal'" class="tag-filter">{{ tr("异常标签") }}
+            <select v-model="tag">
+              <option value="">{{ tr("全部标签") }}</option>
+              <option v-for="symbol in abnormalTags" :key="symbol" :value="symbol">{{ badgeSymbol(symbol) }} · {{ badgeNames[symbol] }}</option>
+            </select>
+          </label>
         </div>
-        <p v-if="filter === 'abnormal'" class="hint">{{ tr("含历史异常标签（挂、疑、远、效、空）、社区标记及疑似小号。") }}</p>
         <p v-if="failure" class="error">{{ failure }}</p>
         <p class="hint" role="status">{{ busy ? tr("正在查询…") : tr("已显示 {0} 人", hits.length) }}</p>
         <ul>
@@ -171,11 +181,10 @@ function title(hit: PlayerHit): string {
               <PlayerBanBadge v-if="hit.rank === -1" />
               <PlayerRatingBadge :rating="sidebarRatings[hit.id]" />
               <UnitPreferenceBadge v-if="shown(snapshot, 'sidebar', 'unitPreference')" :preference="preferences[hit.id]" />
-              <PlayerBadges page="sidebar" :row="archiveBadges(hit.id, snapshot?.current, hit, hit.traceCount)" />
+              <PlayerBadges page="sidebar" :observed-warnings="hit.observedWarnings" :row="archiveBadges(hit.id, snapshot?.current, hit, hit.traceCount)" />
             </SidebarIdentity>
             <div class="row-sub hint">
               <span>ID {{ hit.id }}</span>
-              <span v-if="filter === 'abnormal' && hit.observedWarnings" class="note-mark">{{ tr("曾标记 {0}", hit.observedWarnings) }}</span>
               <span v-if="hit.id === snapshot?.selfId" class="self-mark">{{ tr("本机") }}</span>
               <span v-if="relations.has(hit.id)" class="relation">{{ tr("本局{0}", tr(relations.get(hit.id)!)) }}</span>
               <span v-if="hit.hasNote" class="note-mark" :title="tr('有备注')">✎</span>
@@ -228,6 +237,7 @@ function title(hit: PlayerHit): string {
 .sources button { flex: 1; color: var(--bax-muted); background: transparent; }
 .sources button[aria-pressed="true"] { color: var(--bax-fg); background: var(--bax-selected-bg); border-color: var(--bax-selected-edge); }
 .list-controls { display: grid; grid-template-columns: 1fr 1.3fr; gap: 8px; margin-top: 10px; }
+.tag-filter { grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr); }
 .list-controls label { display: grid; gap: 4px; color: var(--bax-muted); font-size: calc(12px * var(--bax-font-scale)); min-width: 0; }
 .list-controls select { width: 100%; padding: 6px 3px; border: 1px solid var(--bax-border); border-radius: var(--bax-radius-xs); background: var(--bax-surface-2); color: var(--bax-fg); }
 .self-mark { color: var(--bax-accent-text); font-size: calc(11px * var(--bax-font-scale)); }

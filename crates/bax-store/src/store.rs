@@ -410,13 +410,14 @@ impl Store {
 
     // ------------------------------------------------------------ 玩家
 
-    /// 对变化的少量 ID 使用玩家主键和战报玩家索引，只返回本机已收录的账号。
-    pub fn known_player_ids(
+    /// 与玩家页「有同场记录」使用相同口径，排除本机自己和仅查看过资料的玩家。
+    pub fn encountered_player_ids(
         &self,
         ids: impl IntoIterator<Item = PlayerId>,
     ) -> Result<std::collections::BTreeSet<PlayerId>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM players WHERE id=?1) OR EXISTS(SELECT 1 FROM report_player_units WHERE player_id=?1)"
+            "SELECT EXISTS(SELECT 1 FROM match_players mp JOIN matches m ON m.id = mp.match_id
+              WHERE mp.player_id = ?1 AND (m.self_id IS NULL OR m.self_id <> mp.player_id))",
         )?;
         let mut known = std::collections::BTreeSet::new();
         for id in ids {

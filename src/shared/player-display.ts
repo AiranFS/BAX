@@ -24,8 +24,9 @@ const englishSymbols: Record<string, string> = {
 };
 export const badgeSymbol = (key: string) => locale.value === "en" ? englishSymbols[key] ?? key : key;
 
+export const warningSymbols = ["挂", "疑", "远", "效", "空"];
 export const badgeGroups = [
-  { get name() { return tr("战报异常"); }, symbols: ["挂", "疑", "远", "效", "空"] },
+  { get name() { return tr("战报异常"); }, symbols: warningSymbols },
   { get name() { return tr("社区标记"); }, symbols: ["标"] },
   { get name() { return tr("身份与组队"); }, symbols: ["作", "小", "车"] },
 ];
@@ -37,13 +38,14 @@ export function featureName(key: string) {
 export type PageOverride = { rating?: RatingMode; placements?: Record<string, Placement> };
 export type DisplaySettings = {
   rating: RatingMode;
+  showPreviousTags: boolean;
   hidden: string[];
   overlay: OverlayMode;
   pages: Partial<Record<DisplayPage, PageOverride>>;
 };
 export const displaySettingsKey = "ui.playerDisplay";
 const pageIds = Object.keys(displayPages) as DisplayPage[];
-const defaults = (): DisplaySettings => ({ rating: "off", hidden: [], overlay: "global", pages: {} });
+const defaults = (): DisplaySettings => ({ rating: "off", showPreviousTags: false, hidden: [], overlay: "global", pages: {} });
 const isRating = (value: unknown): value is RatingMode =>
   typeof value === "string" && Object.hasOwn(ratingModes, value);
 const object = (v: JsonValue | undefined): Record<string, JsonValue> =>
@@ -52,6 +54,7 @@ const object = (v: JsonValue | undefined): Record<string, JsonValue> =>
 function savedSettings(value: JsonValue): DisplaySettings {
   const raw = object(value);
   const settings = defaults();
+  settings.showPreviousTags = raw.showPreviousTags === true;
   if (isRating(raw.rating)) settings.rating = raw.rating;
   if (raw.overlay === "custom" || raw.overlay === "compact") settings.overlay = raw.overlay;
   const hidden = raw.hidden;
@@ -130,4 +133,12 @@ export function placement(settings: DisplaySettings, page: DisplayPage, key: str
 }
 export function shown(snapshot: Snapshot | null, page: DisplayPage, key: string) {
   return placement(displaySettings(snapshot), page, key) !== "hidden";
+}
+
+export function previousTags(settings: DisplaySettings, page: DisplayPage, observed: string | null | undefined,
+  active: readonly { symbol: string }[]): string[] {
+  if (!settings.showPreviousTags || !observed || (page !== "sidebar" && page !== "profile")) return [];
+  const recorded = observed.split("、");
+  return warningSymbols.filter(symbol => recorded.includes(symbol)
+    && !active.some(tag => tag.symbol === symbol) && placement(settings, page, symbol) === "row");
 }

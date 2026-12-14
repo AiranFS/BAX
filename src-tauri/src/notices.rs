@@ -60,6 +60,8 @@ pub struct BanReminder {
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 struct Ledger {
     enabled: bool,
+    #[serde(default)]
+    all_bans: bool,
     generation: u64,
     last_success: Option<u64>,
     previous_board: BTreeSet<PlayerId>,
@@ -99,6 +101,38 @@ impl Ledger {
             });
         }
         self.history = Some(history);
+        Ok(())
+    }
+
+    fn configure(&mut self, db: &Store, enabled: bool, all_bans: bool) -> Result<bool> {
+        if (self.enabled, self.all_bans) == (enabled, all_bans) {
+            return Ok(false);
+        }
+        self.set_enabled(enabled);
+        self.all_bans = all_bans;
+        self.restrict_pending(db)?;
+        Ok(true)
+    }
+
+    // 旧版排队的提醒和切回同场范围前的提醒也要按当前范围展示。
+    fn restrict_pending(&mut self, db: &Store) -> Result<()> {
+        if self.all_bans {
+            return Ok(());
+        }
+        for notice in &mut self.pending {
+            if let NoticeBody::Bans { players, .. } = &mut notice.body {
+                let met = db.encountered_player_ids(players.iter().map(|p| p.0))?;
+                players.retain(|(id, _)| {
+                    if met.contains(id) {
+                        return true;
+                    }
+                    self.notified.remove(id);
+                    false
+                });
+            }
+        }
+        self.pending
+            .retain(|n| !matches!(&n.body, NoticeBody::Bans { players, .. } if players.is_empty()));
         Ok(())
     }
 
@@ -203,6 +237,7 @@ impl Notices {
         let store = Store::open(&bax_engine::store_path(dir))?;
         let mut ledger: Ledger = store.setting(KEY)?.unwrap_or_default();
         ledger.load_history(&store)?;
+        ledger.restrict_pending(&store)?;
         Ok(Self {
             inner: Mutex::new((store, ledger)),
             wake: Notify::new(),
@@ -213,7 +248,17 @@ impl Notices {
 
     fn history(&self) -> Result<Vec<BanReminder>> {
         let lock = self.inner.lock().map_err(|_| anyhow!("公告状态不可用"))?;
-        Ok(lock.1.history.clone().unwrap_or_default())
+        let (db, state) = &*lock;
+        let history = state.history.as_deref().unwrap_or_default();
+        if state.all_bans {
+            return Ok(history.to_vec());
+        }
+        let met = db.encountered_player_ids(history.iter().map(|p| p.id))?;
+        Ok(history
+            .iter()
+            .filter(|p| met.contains(&p.id))
+            .cloned()
+            .collect())
     }
 
     /// 队列、基线及去重记录以单条 SQL 提交。落盘失败时继续使用原状态。
@@ -239,7 +284,12 @@ impl Notices {
                     && !state.previous_board.contains(id)
                     && !state.notified.contains(id)
             });
-            state.observe(&db.known_player_ids(candidates)?, board, at);
+            let eligible = if state.all_bans {
+                candidates.collect()
+            } else {
+                db.encountered_player_ids(candidates)?
+            };
+            state.observe(&eligible, board, at);
             Ok(true)
         })
     }
@@ -293,6 +343,7 @@ fn publish(app: &AppHandle, notices: &Notices, gate: Gate) -> (bool, bool) {
         return (false, false);
     };
     let enabled = lock.1.enabled;
+    let all_bans = lock.1.all_bans;
     let next = lock.1.next(version, true);
     drop(lock);
     let pending = next.is_some();
@@ -300,11 +351,15 @@ fn publish(app: &AppHandle, notices: &Notices, gate: Gate) -> (bool, bool) {
     let deferred = pending && next.is_none();
     let state = app.state::<AppState>();
     let previous = state.status();
-    if previous.notice != next || previous.ban_monitor_enabled != enabled {
+    if previous.notice != next
+        || previous.ban_monitor_enabled != enabled
+        || previous.ban_monitor_all != all_bans
+    {
         let should_open = next.is_some() && previous.notice != next && notices.auto_open;
         state.update_status(app, |s| {
             s.notice = next;
             s.ban_monitor_enabled = enabled;
+            s.ban_monitor_all = all_bans;
         });
         if should_open {
             crate::app::show_main_window(app);
@@ -376,15 +431,13 @@ pub fn ban_history(notices: State<'_, Notices>) -> Result<Vec<BanReminder>, Stri
 }
 
 #[tauri::command]
-pub fn set_ban_monitor(notices: State<'_, Notices>, enabled: bool) -> Result<(), String> {
+pub fn set_ban_monitor(
+    notices: State<'_, Notices>,
+    enabled: bool,
+    all_bans: bool,
+) -> Result<(), String> {
     notices
-        .change(|_, s| {
-            if s.enabled == enabled {
-                return Ok(false);
-            }
-            s.set_enabled(enabled);
-            Ok(true)
-        })
+        .change(|db, s| s.configure(db, enabled, all_bans))
         .map_err(|e| e.to_string())?;
     notices.wake.notify_one();
     notices.display.notify_one();
@@ -429,6 +482,42 @@ mod tests {
         ids.iter().copied().map(PlayerId).collect()
     }
 
+    fn record_encounter(db: &mut Store) -> Result<()> {
+        use bax_core::{
+            LogEvent, MatchId, RoomKind, RoomStatus, RosterEntry, Team, Timestamp, Tracker,
+        };
+        let mut tracker = Tracker::default();
+        let at = Timestamp::from_secs(1);
+        tracker.apply(at, &LogEvent::Persona { name: "Me".into() });
+        tracker.apply(
+            at,
+            &LogEvent::RoomEntered {
+                room: RoomKind::GameRoom,
+                match_id: MatchId(12),
+                status: Some(RoomStatus::WaitClients),
+            },
+        );
+        tracker.apply(
+            at,
+            &LogEvent::PlayerList {
+                players: vec![
+                    RosterEntry {
+                        id: PlayerId(3),
+                        name: Some("Elm".into()),
+                        team: Team::Alpha,
+                    },
+                    RosterEntry {
+                        id: PlayerId(4),
+                        name: Some("Me".into()),
+                        team: Team::Bravo,
+                    },
+                ],
+            },
+        );
+        db.record_match(tracker.current().expect("对局"))?;
+        Ok(())
+    }
+
     #[test]
     fn targeted_release_is_claimed_once_and_only_after_safe_presentation() {
         let catalog = &[(Some("1.0"), "example", "Title", "Text")];
@@ -447,6 +536,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let notices = Notices::load(dir.path(), false)?;
         let mut db = Store::open(&bax_engine::store_path(dir.path()))?;
+        record_encounter(&mut db)?;
         db.save_player_identity(PlayerId(1), "Swift", None, None)?;
         db.save_report(
             bax_core::MatchId(91),
@@ -464,11 +554,7 @@ mod tests {
         assert!(
             notices
                 .change(|db, l| {
-                    l.observe(
-                        &db.known_player_ids([PlayerId(1), PlayerId(2)])?,
-                        &board(&[1, 2]),
-                        16,
-                    );
+                    l.observe(&db.encountered_player_ids([PlayerId(3)])?, &board(&[3]), 16);
                     Err(anyhow!("模拟处理失败"))
                 })
                 .is_err()
@@ -480,7 +566,7 @@ mod tests {
             assert!(l.1.pending.is_empty());
             assert_eq!(l.1.last_success, Some(10));
         }
-        notices.record(1, &board(&[1, 2, 8]), 20)?;
+        notices.record(1, &board(&[1, 2, 3, 4, 8]), 20)?;
         drop(notices);
         let notices = Notices::load(dir.path(), false)?;
         let result = notices
@@ -490,7 +576,9 @@ mod tests {
             .1
             .next("test", true)
             .expect("待展示公告");
-        assert!(matches!(result.body, NoticeBody::Bans { players, .. } if players.len() == 2));
+        assert!(
+            matches!(result.body, NoticeBody::Bans { players, .. } if players == [(PlayerId(3), "Finch-3".into())])
+        );
         assert!(notices.history()?.is_empty(), "待展示批次不进入历史");
         notices.change(|_, l| {
             l.presented(&result.id);
@@ -499,8 +587,8 @@ mod tests {
         drop(notices);
         let notices = Notices::load(dir.path(), false)?;
         let history = notices.history()?;
-        assert_eq!(history.len(), 2);
-        assert_eq!(history[0].name, "Finch-1");
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].name, "Finch-3");
         assert_eq!(history[0].checked_at, Some(20));
         assert!(
             notices
@@ -515,27 +603,63 @@ mod tests {
     }
 
     #[test]
+    fn full_board_opt_in_keeps_baseline_and_scopes_history_and_pending() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut db = Store::open(&bax_engine::store_path(dir.path()))?;
+        record_encounter(&mut db)?;
+        let notices = Notices::load(dir.path(), false)?;
+        notices.change(|db, s| s.configure(db, true, false))?;
+        notices.record(1, &board(&[10]), 10)?;
+        notices.change(|db, s| s.configure(db, true, true))?;
+        drop(notices);
+        let notices = Notices::load(dir.path(), false)?;
+        notices.record(1, &board(&[10, 11]), 20)?;
+        notices.change(|_, s| {
+            s.presented("ban-batch-1");
+            Ok(true)
+        })?;
+        let history = notices.history()?;
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].id, PlayerId(11));
+        notices.record(1, &board(&[3, 10, 11, 12]), 30)?;
+        notices.change(|db, s| s.configure(db, true, false))?;
+        assert!(notices.history()?.is_empty());
+        notices.change(|_, s| {
+            let batch = s.next("test", true).expect("保留同场玩家");
+            assert!(matches!(batch.body, NoticeBody::Bans { players, .. } if players == [(PlayerId(3), "Finch-3".into())]));
+            s.presented(&batch.id);
+            Ok(true)
+        })?;
+        assert_eq!(notices.history()?.len(), 1);
+        notices.change(|db, s| s.configure(db, true, true))?;
+        assert_eq!(notices.history()?.len(), 2);
+        Ok(())
+    }
+
+    #[test]
     fn legacy_ids_exclude_pending_and_keep_local_names_after_disabling() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let mut db = Store::open(&bax_engine::store_path(dir.path()))?;
-        db.save_player_identity(PlayerId(1), "Swift", None, None)?;
+        record_encounter(&mut db)?;
         let mut old = Ledger::default();
         old.set_enabled(true);
-        old.notified.insert(PlayerId(1));
+        old.notified.insert(PlayerId(3));
         old.observe(&known(&[2]), &board(&[3]), 10);
         old.observe(&known(&[2]), &board(&[2, 3]), 20);
         let mut json = serde_json::to_value(old)?;
         json.as_object_mut().expect("ledger").remove("history");
+        json.as_object_mut().expect("ledger").remove("all_bans");
         db.set_setting(KEY, &json)?;
         let notices = Notices::load(dir.path(), false)?;
         notices.change(|_, l| {
+            assert!(l.pending.is_empty());
             l.set_enabled(false);
             Ok(true)
         })?;
         drop(notices);
         let history = Notices::load(dir.path(), false)?.history()?;
         assert_eq!(history.len(), 1);
-        assert_eq!(history[0].name, "Swift");
+        assert_eq!(history[0].name, "Elm");
         assert_eq!(history[0].checked_at, None);
         Ok(())
     }

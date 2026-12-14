@@ -4,11 +4,11 @@ import { computed } from "vue";
 import HoverTip from "./HoverTip.vue";
 import type { RosterRow } from "./roster";
 
-import { badgeNames as names, badgeSymbol, displaySettings, placement, type DisplayPage } from "./player-display";
+import { badgeNames as names, badgeSymbol, displaySettings, placement, previousTags, type DisplayPage } from "./player-display";
 import { useSnapshot } from "./engine";
 
 const snapshot = useSnapshot();
-const props = defineProps<{ page: DisplayPage; inCard?: boolean; row: Pick<RosterRow, "labels" | "traceCount"> & {
+const props = defineProps<{ page: DisplayPage; inCard?: boolean; observedWarnings?: string | null; row: Pick<RosterRow, "labels" | "traceCount"> & {
   profile: Pick<NonNullable<RosterRow["profile"]>, "level" | "rating"> | null;
 } }>();
 const order = "作挂疑标远效小空车";
@@ -33,12 +33,18 @@ const badges = computed(() => {
     });
   }
   const settings = displaySettings(snapshot.value);
-  return list.filter(b => placement(settings, props.page, b.symbol) === (props.inCard ? "hover" : "row"))
-    .sort((a, b) => order.indexOf(a.symbol) - order.indexOf(b.symbol));
+  const visible = list.filter(b => placement(settings, props.page, b.symbol) === (props.inCard ? "hover" : "row"))
+    .sort((a, b) => order.indexOf(a.symbol) - order.indexOf(b.symbol))
+    .map(b => ({ ...b, name: names[b.symbol], previous: false }));
+  for (const symbol of previousTags(settings, props.page, props.observedWarnings, labels)) {
+    visible.push({ symbol, name: tr("曾标记 {0}", names[symbol]), previous: true,
+      detail: tr("本机曾记录此标签，本局暂无该标记。") });
+  }
+  return visible;
 });
 
 const tips = computed(() => badges.value.map(b => ({
-  key:b.symbol, title:badgeSymbol(b.symbol)+" · "+names[b.symbol], detail:b.detail,
+  key:b.symbol, title:badgeSymbol(b.symbol)+" · "+b.name, detail:b.detail,
 })));
 </script>
 <template>
@@ -49,8 +55,8 @@ const tips = computed(() => badges.value.map(b => ({
     </details>
   </div>
   <HoverTip v-else-if="!inCard" v-slot="{ trigger }" :items="tips" :footer="tr('标记仅供参考，请结合实际对局判断。')">
-    <span v-for="b in badges" :key="b.symbol" class="badge" :data-symbol="b.symbol"
-      :aria-label="names[b.symbol]" v-bind="trigger(b.symbol)">{{ badgeSymbol(b.symbol) }}</span>
+    <span v-for="b in badges" :key="b.symbol" class="badge" :class="{ previous: b.previous }" :data-symbol="b.symbol"
+      :aria-label="b.name" v-bind="trigger(b.symbol)">{{ badgeSymbol(b.symbol) }}</span>
   </HoverTip>
 </template>
 <style scoped>
@@ -58,6 +64,7 @@ const tips = computed(() => badges.value.map(b => ({
 .badge[data-symbol="作"] { color: #2b2005; background: #edc462; border-color: #ffdf8a; font-weight: 700; }
 .badge[data-symbol="挂"] { color:var(--bax-danger); }
 .badge[data-symbol="车"] { color:var(--bax-info); }
+.badge.previous { border-style:dashed; background:transparent; }
 .card-labels { display:flex; flex-wrap:wrap; gap:4px 12px; margin-top:6px; }
 .card-labels summary { cursor:pointer; }
 .card-labels details[open] { width:100%; }
