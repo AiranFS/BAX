@@ -574,14 +574,14 @@ async fn warning_survives_settlement_but_not_a_new_match() {
         "StartTime":1700000000,"EndTime":1700000849,"TotalPlayTimeInSec":849,"Data":data
     }});
     Store::open(&fx.store_path())
-        .unwrap()
+        .expect("打开测试数据库")
         .save_report(
             MatchId(10155539),
             &raw.to_string(),
             bax_store::ReportMeta::default(),
             ts("18:50:00.000"),
         )
-        .unwrap();
+        .expect("保存异常标签测试战报");
     fx.append(&match_in_progress(9_000_001));
     let engine = fx.start();
     let has_warning = |s: &Snapshot| {
@@ -608,7 +608,11 @@ async fn warning_survives_settlement_but_not_a_new_match() {
     })
     .await;
     assert!(!has_warning(&next));
-    let detail = engine.player_detail(PlayerId(101)).await.unwrap().unwrap();
+    let detail = engine
+        .player_detail(PlayerId(101))
+        .await
+        .expect("读取玩家档案")
+        .expect("测试玩家已收录");
     assert_eq!(detail.observed_warnings.as_deref(), Some("挂"));
     engine.shutdown().await;
 }

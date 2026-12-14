@@ -108,7 +108,10 @@ fn cancelled_matches_block_old_queues_manual_requests_and_catch_up() {
 fn match_ratings_preserve_missing_scores_and_original_player_ids() -> crate::Result<()> {
     let mut store = Store::open_in_memory()?;
     for (mid, info) in [
-        (1, r#"{"Data":{"11":{"OldRating":1200,"NewRating":1211.5}}}"#),
+        (
+            1,
+            r#"{"Data":{"11":{"OldRating":1200,"NewRating":1211.5}}}"#,
+        ),
         (2, r#"{"Data":{"5":{"Id":11,"OldRating":1211.5}}}"#),
         (3, r#"{"Type":1,"Data":{"11":{}}}"#),
     ] {

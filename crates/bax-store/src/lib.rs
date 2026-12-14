@@ -23,10 +23,9 @@ pub use archive::{CoPlayer, EncounterRow, Note, PlayerHit, Relation};
 pub use cache::{CacheStore, CachedEntry};
 pub use error::StoreError;
 pub use reports::{
-    MatchRating,
-    FightMember, FightPerformance, HistoryRow, IndexedReport, MatchMode, QueuedReport, RadarGame,
-    RecentPlayerUnits, ReportDeployment, ReportDeployments, ReportMeta, ReportState, ReportTiming,
-    StoredPlayerFight, StoredRaw, english_map_name,
+    FightMember, FightPerformance, HistoryRow, IndexedReport, MatchMode, MatchRating, QueuedReport,
+    RadarGame, RecentPlayerUnits, ReportDeployment, ReportDeployments, ReportMeta, ReportState,
+    ReportTiming, StoredPlayerFight, StoredRaw, english_map_name,
 };
 pub use store::{
     EncounterSummary, MatchPlayerRow, MatchRecord, PlayerRecord, ProfileUpdate, RatingPoint, Store,
