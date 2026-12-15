@@ -73,7 +73,8 @@ for (const [version, ref] of known) {
     const config = keys.map(caption).filter(Boolean).join(' · ');
     translations.set(config, sharedCaptions.get(config) ?? keys.map(label).filter(Boolean).join(' · '));
     return [option.Id, [group.UnitId, group.Id, group.Order, option.Cost,
-      option.ReplaceUnitId, label(option.ReplaceUnitName), label(option.ConcatenateWithUnitName),
+      // Suffixes are literals: localizing V resolves to an unrelated rank.
+      option.ReplaceUnitId, label(option.ReplaceUnitName), option.ConcatenateWithUnitName || null,
       config,
       thumbnail(option.ThumbnailOverride)]];
   }));

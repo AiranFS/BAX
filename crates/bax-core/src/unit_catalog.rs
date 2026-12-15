@@ -119,13 +119,13 @@ pub fn country(version: Option<&str>, id: i64) -> Option<UnitCountry> {
     entries.all(|entry| entry == Some(first)).then_some(first)
 }
 
-/// 版本未知时，只有能解读整组选项的目录都给出相同外观时才使用改装名称。
+/// 版本未知时与配装详情共用选项判定，配置有歧义时显示基础单位。
 pub fn appearance(version: Option<&str>, id: i64, options: &[i64]) -> Option<UnitAppearance> {
     if let Some(catalog) = exact(version) {
         return catalog.appearance(id, options);
     }
     if !options.is_empty() {
-        let mut candidates = CATALOGS
+        let candidates = CATALOGS
             .iter()
             .rev()
             .filter(|catalog| {
@@ -137,10 +137,8 @@ pub fn appearance(version: Option<&str>, id: i64, options: &[i64]) -> Option<Uni
                 })
             })
             .filter_map(|catalog| catalog.appearance(id, options));
-        if let Some(first) = candidates.next()
-            && candidates.all(|candidate| candidate == first)
-        {
-            return Some(first);
+        if let Some(kit) = consistent_appearance(candidates) {
+            return Some(kit);
         }
     }
     CATALOGS
@@ -202,13 +200,18 @@ impl LoadoutCatalogs {
             }
             catalog.appearance(model, selected)
         };
-        let mut appearances = self.0.iter().filter_map(|c| resolve(c));
-        let first = appearances.next()?;
-        // 目录有时只修正名称、后缀或图标。选项说明一致时沿用较新的显示名称。
-        appearances
-            .all(|value| value.configuration == first.configuration)
-            .then_some(first)
+        consistent_appearance(self.0.iter().filter_map(|c| resolve(c)))
     }
+}
+
+// 目录按新到旧排列。选项说明一致时允许新版修正名称、后缀或图标。
+fn consistent_appearance(
+    mut appearances: impl Iterator<Item = UnitAppearance>,
+) -> Option<UnitAppearance> {
+    let first = appearances.next()?;
+    appearances
+        .all(|value| value.configuration == first.configuration)
+        .then_some(first)
 }
 
 /// Whether a tracked aircraft actually deployed with its nuclear armament.
@@ -292,10 +295,14 @@ impl Catalog {
             .or_else(|| base.name.clone())?;
         let mut thumbnail = self.appearances.get(&effective_id)?.0.clone();
         let mut configuration = Vec::with_capacity(chosen.len());
-        for (_, option) in chosen {
+        // T-72AV 的 V 只修饰原车型，Object 787 仍保留装甲配置说明。
+        let object_787 = id == 615 && chosen.iter().any(|(key, _)| *key == 3033);
+        for (key, option) in chosen {
             if let Some(replacement) = option.name.as_ref().filter(|s| !s.is_empty()) {
                 name.clone_from(replacement);
-            } else if let Some(suffix) = &option.suffix {
+            } else if let Some(suffix) = &option.suffix
+                && !(object_787 && key == 3035)
+            {
                 name.push_str(suffix);
             }
             if option.thumbnail.is_some() {
@@ -314,6 +321,47 @@ impl Catalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn report_preserves_conversions_and_scopes_the_t72_suffix() {
+        for version in [None, Some("1.3.0.1"), Some("1.3.0"), Some("1.2.2.1")] {
+            for armor in [3034, 3035] {
+                let kit = appearance(version, 615, &[armor, 3033]).expect("Object 787");
+                assert_eq!(
+                    Some(&kit),
+                    appearance(version, 615, &[3033, armor, armor]).as_ref()
+                );
+                assert_eq!(kit.name, "Gadyuka Object 787");
+                assert_eq!(
+                    kit.thumbnail.as_deref(),
+                    Some("DLC3_BMPT_GADUKA-Label.webp")
+                );
+                assert_eq!(kit.configuration.len(), 2);
+            }
+            assert_eq!(
+                appearance(version, 615, &[3032, 3035])
+                    .expect("T-72AV")
+                    .name,
+                "T-72AV"
+            );
+        }
+    }
+
+    #[test]
+    fn report_keeps_newer_icons_when_option_captions_agree() {
+        assert_eq!(
+            appearance(None, 293, &[1026])
+                .and_then(|a| a.thumbnail)
+                .as_deref(),
+            Some("US_B1_NUKE-Label.webp")
+        );
+        assert!(
+            appearance(None, 233, &[548])
+                .expect("base")
+                .configuration
+                .is_empty()
+        );
+    }
 
     #[test]
     fn configuration_survives_name_changes_but_not_conflicting_choices() {
