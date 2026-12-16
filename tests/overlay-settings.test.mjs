@@ -5,6 +5,18 @@ import { loadTs } from './load-ts.mjs';
 const { shallowRef } = loadTs('vue');
 const { useSetting } = loadTs('../src/shared/settings.ts');
 
+test('menu defaults below the lobby ready status and respects saved corner choices', () => {
+  const snapshot = shallowRef(null);
+  const overlay = useSetting(snapshot, 'ui.overlay');
+  assert.equal(overlay.value.menuAnchor, 'menuBelow');
+  snapshot.value = { ui: { 'ui.overlay': { menuScale: 1.1 } } };
+  assert.equal(overlay.value.menuAnchor, 'menuBelow');
+  for (const menuAnchor of ['menu', 'menuLeft', 'menuBelow']) {
+    snapshot.value = { ui: { 'ui.overlay': { menuAnchor } } };
+    assert.equal(overlay.value.menuAnchor, menuAnchor);
+  }
+});
+
 test('legacy sidebar preferences survive the switch to adaptive layout without scaling the game stages', () => {
   const sidebar = { width: 480, scale: 1.45, snapEdges: false, autoExpand: false, showPostMatch: false };
   const snapshot = shallowRef({ ui: { 'ui.overlay': sidebar } });

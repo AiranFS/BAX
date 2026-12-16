@@ -113,9 +113,9 @@ async function changeExperiment(key: "showExperimentalFeatures" | "airPrediction
 }
 const battle = useSetting(snapshot, "ui.battle");
 const menuAnchors = [
+  { value: "menuBelow", label: "准备状态下方" },
   { value: "menu", label: "右下角" },
   { value: "menuLeft", label: "左下角" },
-  { value: "menuBelow", label: "准备状态下方" },
 ] as const;
 const briefingSides = [
   { value: "auto", label: "自动" },
