@@ -60,11 +60,9 @@ test('4K, 1080p and mixed DPI keep identical physical HUD proportions and scale 
     const viewport = { x:-width,y:0,width,height };
     const size = (stage, pair, prefs = settings) => dockSize({stage, viewport}, pair, dpr, prefs);
     const pixels = s => s.width * s.zoom * dpr;
-    assert.ok(Math.abs(pixels(size('briefing',true)) * 1080 / height - 512) < .01);
+    assert.ok(Math.abs(pixels(size('briefing',true)) * 1080 / height - 456) < .01);
     assert.ok(pixels(size('briefing',false)) < pixels(size('briefing',true)));
     assert.ok(Math.abs(pixels(size('battle',false)) * 1080 / height - 296) < .01);
-    assert.equal(size('battle',true).width,512);
-    assert.equal(size('result',true).width,512);
     const custom = { ...settings, resultScale:1.25 };
     assert.equal(pixels(size('battle',false,custom)), pixels(size('battle',false)));
     assert.ok(Math.abs(pixels(size('result',false,custom)) / pixels(size('result',false)) - 1.25) < .001);
@@ -87,7 +85,6 @@ const player = {kind:'player'};
 test('board follows A/B despite friendly-first order, keeps unmatched rows and spectators; one side stays single', () => {
   const list = [head('bravo',1),player,head('alpha'),player,player,head('spectators',1),player];
   assert.deepEqual(boardCells(list), ['1 / 2','2 / 2','1 / 1','2 / 1','3 / 1','4 / 1 / auto / -1','5 / 1 / auto / -1']);
-  assert.deepEqual(boardCells(list, 'bravo'), ['1 / 1','2 / 1','1 / 2','2 / 2','3 / 2','4 / 1 / auto / -1','5 / 1 / auto / -1']);
   assert.equal(boardCells([head('alpha'),player,player]), null);
   assert.equal(boardCells([head('alpha'),player,player,head('bravo',0)]), null);
   assert.equal(boardCells([head('likely-mine'),player,head('waiting'),player]), null);
@@ -99,9 +96,6 @@ test('compare only like-for-like teams; never predict from observers, absent sid
   const spec = {key:'spectators', count:1, rated:1, averageValue:3800};
   const full = comparison('custom',[b,spec,a]);
   assert.equal(full.left,a);
-  const battle = comparison('ranked',[a,b], 'bravo');
-  assert.equal(battle.left,b);
-  assert.ok(Math.abs(battle.share - 1/11) < .0001);
   assert.equal(full.right,b);
   assert.ok(Math.abs(full.share - 10/11) < .0001);
   for (const other of [{ ...b, count:3 }, { ...b, rated:1 }, { ...b, averageValue:null }])

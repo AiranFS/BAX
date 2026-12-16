@@ -362,21 +362,15 @@ const hudCover = computed(() => current.value?.phase !== "ended" && captureEnabl
 const readingRoster = ref(false);
 const stage = computed(() => dockStage(current.value, appearance.value, !snapshot.value || !!replay.value || !!snapshot.value.log.selectedFile, hudCover.value, readingRoster.value));
 const { dock, dpr } = useOverlayDock(stage, () => { lastSize = ""; relayout(); });
-// Use the same idle bar at the saved desktop position before the game starts.
-const menu = computed(() => stage.value === "menu");
-const menuOpen = ref(false);
-watch(menu, () => { menuOpen.value = false; });
+const menu = computed(() => dock.value?.stage === "menu");
 const menuLog = computed(() => logStatus(snapshot.value?.log));
 const enabledAlerts = computed(() => snapshot.value?.reminders.filter(r => r.enabled) ?? []);
-// The loading screen uses A/B; in combat and results the friendly team is on the left.
-const firstSide = computed(() => dock.value?.stage !== "briefing" && current.value?.selfTeam === "bravo" ? "bravo" : "alpha");
-const cells = computed(() => dock.value && !menu.value && current.value?.rosterKnown
-  && (expanded.value || dock.value.stage === "briefing") ? boardCells(items.value, firstSide.value) : null);
+const cells = computed(() => dock.value?.stage === "briefing" && current.value?.rosterKnown ? boardCells(items.value) : null);
 const layout = computed(() => dock.value ? dockSize(dock.value, !!cells.value, dpr.value, appearance.value) : null);
-const summaryStrip = computed(() => !!dock.value && !menu.value && !postMatch.value && !editing.value &&
-  current.value?.rosterKnown && (cells.value && dock.value.stage === "briefing" ||
-    !expanded.value && teams.value.some(t => t.key === "alpha" || t.key === "bravo")));
-const selfName = computed(() => current.value?.players.find(p => p.isSelf)?.name ?? snapshot.value?.persona);
+const countryText = (tone: RosterGroup["tone"]) => {
+  const country = teamCountry(tone);
+  return country ? countryLabel(country) : "";
+};
 const matchContext = computed(() => {
   const m = current.value;
   if (!m) return "";
@@ -391,7 +385,7 @@ const shortContext = computed(() => {
   if (!m?.rosterKnown || dock.value?.stage !== "battle" || m.mode === "pve") return matchContext.value;
   return `${matchModeNames[m.mode]} · ${m.players.filter(p => p.team === "alpha").length}v${m.players.filter(p => p.team === "bravo").length}`;
 });
-const unrankedResult = computed(() => (dock.value?.stage === "result" || menu.value) && (mode.value === "custom" || mode.value === "pve"));
+const unrankedResult = computed(() => dock.value?.stage === "result" && (mode.value === "custom" || mode.value === "pve"));
 const phaseText = computed(() => {
   if (replay.value) return tr("回放");
   if (postMatch.value) return outcome.value?.label ?? (unrankedResult.value ? tr("已结束") : tr("等待赛果"));
@@ -518,7 +512,7 @@ function reportHotspot() {
     pushEl(panel.value?.querySelector(".cover-air"));
     pushEl(panel.value?.querySelector(".cover-expand"));
   }
-  if (dock.value || menu.value) pushEl(panel.value?.querySelector(".dock-expand"));
+  if (dock.value) pushEl(panel.value?.querySelector(".dock-expand"));
   if (menu.value) pushEl(panel.value?.querySelector(".menu-main"));
   const key = JSON.stringify([hotspot, extra]);
   if (key === lastHotspot) return;
@@ -669,8 +663,8 @@ watch([appearance, dock, dpr], relayout, { flush: "post" });
     ref="panel"
     @scroll.passive="reportHotspot"
     class="panel"
-    :data-dock="menu ? 'menu' : dock?.stage"
-    :class="{ paired: cells, 'show-deltas': postMatch && !unrankedResult, strip: summaryStrip, folded: !expanded, unlocked: !locked, 'hud-cover': hudCover, alerting: activeAlert, 'automatic-motion': automaticMotion, 'no-motion': !appearance.animations }"
+    :data-dock="dock?.stage"
+    :class="{ paired: cells, folded: !expanded, unlocked: !locked, 'hud-cover': hudCover, alerting: activeAlert, 'automatic-motion': automaticMotion, 'no-motion': !appearance.animations }"
     :data-tauri-drag-region="hudCover && !locked ? '' : undefined"
     :style="{
       '--bax-opacity': hudCover ? 1 : appearance.opacity,
@@ -712,27 +706,26 @@ watch([appearance, dock, dpr], relayout, { flush: "post" });
 
     <header v-if="!hudCover" :data-tauri-drag-region="locked ? undefined : ''">
       <template v-if="menu">
-        <button class="menu-main" :title="tr('打开主窗口')" @click="run(commands.openMainWindow)">
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M1 4l9 5 9-5M1 10l9 5 9-5" /></svg>BAX
-        </button>
+        <strong class="menu-brand" :data-tauri-drag-region="locked ? undefined : ''">BAX</strong>
         <span class="menu-status" role="status" :class="{ warn: menuLog.needsDirectory, ready: snapshot?.log.ready }"
           :title="emptyText" :data-tauri-drag-region="locked ? undefined : ''">
           {{ menuLog.needsDirectory ? tr("请检查日志目录") : emptyText }}
         </span>
+        <span class="menu-alerts" :title="enabledAlerts.map(r => r.label).join(' · ')" :data-tauri-drag-region="locked ? undefined : ''">
+          {{ tr("提醒") }} <b>{{ enabledAlerts.length }}</b>
+        </span>
       </template>
-      <DockComparison v-else-if="summaryStrip" :groups="teams" :mode="mode" :first="firstSide"
-        :animations="appearance.animations" :footer="expanded" :locked="locked" :context="shortContext" />
       <template v-else>
       <span class="phase" :class="[current?.phase, outcome && 'verdict', outcome?.tone]" :data-tauri-drag-region="locked ? undefined : ''">
         {{ phaseText }}
       </span>
       <span v-if="dock && !postMatch" class="context" :title="matchContext" :data-tauri-drag-region="locked ? undefined : ''">{{ shortContext }}</span>
-      <span v-if="dock?.stage !== 'battle'" class="map" :title="displayMap ? mapLabel(displayMap) : undefined" :data-tauri-drag-region="locked ? undefined : ''">{{ dock && postMatch && !expanded && selfName ? selfName : displayMap ? mapLabel(displayMap) : "" }}</span>
+      <span v-if="dock?.stage !== 'battle'" class="map" :title="displayMap ? mapLabel(displayMap) : undefined" :data-tauri-drag-region="locked ? undefined : ''">{{ displayMap ? mapLabel(displayMap) : "" }}</span>
       <span v-if="current?.phase !== 'ended'" class="timer num" :class="{ countdown: countingDown, 'replay-id': !!replay }">{{ clockText }}</span>
       </template>
       <span class="tools">
-        <button v-if="menu" class="dock-expand" :aria-expanded="menuOpen" :title="menuOpen ? tr('收起') : tr('展开')" @click="menuOpen = !menuOpen">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path class="expand-chevron" :class="{ expanded: menuOpen }" d="M3.5 6L8 10.5L12.5 6" /></svg>
+        <button v-if="menu" class="menu-main" :title="tr('打开主窗口')" @click="run(commands.openMainWindow)">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1" /><path d="M2 6h12M6 6v7"/></svg>
         </button>
         <template v-else>
         <button v-if="dock && expanded && canEditTeam" data-lineup-action class="edit" :aria-expanded="editing" :title="editing ? tr('完成') : tr('编辑队伍')" @click="editing = !editing">
@@ -755,7 +748,7 @@ watch([appearance, dock, dpr], relayout, { flush: "post" });
         </template>
         </template>
         <button
-          ref="lockButton" class="lock-toggle"
+          ref="lockButton"
           :class="{ hot: lockHot }"
           :title="locked ? tr('解锁：可以拖动、点击') : tr('锁定：鼠标穿透到游戏')"
           @click="run(() => commands.setOverlayLocked(!locked))"
@@ -770,14 +763,6 @@ watch([appearance, dock, dpr], relayout, { flush: "post" });
         </button>
       </span>
     </header>
-    <div v-if="menu && menuOpen" class="menu-details">
-      <div v-if="postMatch && current"><b>{{ tr("上局") }} · {{ phaseText }}</b>
-        <span>{{ displayMap ? mapLabel(displayMap) : '#' + current.matchId }}</span>
-        <b v-if="selfDelta != null && !unrankedResult">ELO {{ selfDelta > 0 ? '+' : '' }}{{ selfDelta }}</b>
-      </div>
-      <div>{{ menuLog.text }}</div>
-      <div v-if="enabledAlerts.length">{{ tr("计时提醒") }} · {{ enabledAlerts.map(r => r.label).join(' / ') }}</div>
-    </div>
     <template v-if="!menu">
     <div v-if="current && !hudCover && (!dock || postMatch)" class="match-meta" :class="{ 'compact-result': postMatch && !expanded }">
       <div class="match-context" role="status">{{ matchContext }}</div>
@@ -806,12 +791,13 @@ watch([appearance, dock, dpr], relayout, { flush: "post" });
 
     <div v-if="dock?.stage === 'result' && (selfResult?.destructionScore != null || selfResult?.lossesScore != null)"
       class="result-stats num">
-      <span v-if="selfResult.objectives != null">{{ tr("占点") }} <b>{{ count(selfResult.objectives) }}</b></span>
       <span>{{ tr("摧毁分") }} <b>{{ count(selfResult.destructionScore) }}</b></span>
       <span>{{ tr("损失分") }} <b>{{ count(selfResult.lossesScore) }}</b></span>
       <span :title="tr('摧毁分 ÷ 损失分')">K/D <b>{{ ratio(selfKD) }}</b></span>
     </div>
-
+    <DockComparison v-if="dock && !postMatch && current?.rosterKnown && !editing && (!expanded || cells)"
+      :groups="teams" :mode="mode" :stage="dock.stage" :animations="appearance.animations"
+      :expanded="expanded" :country="countryText" />
 
     <div v-if="activeAlert" class="alert">
       <span class="alert-icon">⏰</span>
@@ -821,7 +807,7 @@ watch([appearance, dock, dpr], relayout, { flush: "post" });
       </svg>
       {{ activeAlert.label }}
     </div>
-    <div v-else-if="!hudCover && nextReminder && current?.phase !== 'ended' && (!dock || (expanded && dock.stage === 'battle'))" class="next">
+    <div v-else-if="!hudCover && nextReminder && current?.phase !== 'ended'" class="next">
       <span class="reminder-label" :title="nextReminder.label">{{ tr("{0} · 还有", nextReminder.label) }}</span> <span class="num">{{ reminderTime }}</span>
     </div>
 
@@ -846,8 +832,7 @@ watch([appearance, dock, dpr], relayout, { flush: "post" });
           :style="{ '--d': `${staggers.get(item.key) ?? 0}ms`, '--i': index, gridArea: cells?.[index] }"
           :title="item.kind === 'player' && item.player ? playerTitle(item.player) : undefined"
         ><div class="row-clip">
-          <div v-if="item.kind === 'head'" class="row-body team-head" :data-team="item.group.key" :data-tauri-drag-region="dock && !locked && !editing ? '' : undefined">
-            <b v-if="dock && !editing && ['alpha','bravo'].includes(item.group.key)" class="side-letter">{{ item.group.key === 'alpha' ? 'A' : 'B' }}</b>
+          <div v-if="item.kind === 'head'" class="row-body team-head">
             <template v-if="editing && memoryKey && sideOfTone(item.tone)">
               <span class="team-title">{{ item.group.title }}</span>
               <span class="inline-country" role="group" :aria-label="tr('{0}阵营', item.group.title)">
@@ -859,13 +844,8 @@ watch([appearance, dock, dpr], relayout, { flush: "post" });
               <span class="team-title">{{ item.group.title }}</span>
               <small v-if="memoryKey && teamCountry(item.tone)" class="country-read">{{ countryLabel(teamCountry(item.tone)) }}</small>
             </template>
-            <span v-if="current.rosterKnown && item.group.key !== 'spectators'" class="team-avg num" :title="current.phase === 'ended' ? tr('赛前均分') : undefined">{{ dock ? tr("平均 ELO") : current.phase === 'ended' && !editing ? tr("赛前均分") : tr("均分") }} <AnimatedNumber :value="item.group.averageValue" :enabled="appearance.animations" /></span>
-            <span class="team-count num">{{ cells && !editing && item.group.key !== "spectators" && item.group.rated < item.count
-              ? `${item.group.rated}/${item.count}` : tr("{0} 人", item.count) }}</span>
-            <div v-if="cells && !editing && item.group.key !== 'spectators'" class="hud-labels">
-              <span>{{ tr("玩家") }}</span><span>{{ tr("相遇") }}</span>
-              <span v-if="postMatch && !unrankedResult">±</span><span>{{ tr("胜率") }}</span><span>ELO</span>
-            </div>
+            <span v-if="current.rosterKnown && item.group.key !== 'spectators'" class="team-avg num" :title="current.phase === 'ended' ? tr('赛前均分') : undefined">{{ current.phase === 'ended' && !editing ? tr("赛前均分") : tr("均分") }} <AnimatedNumber :value="item.group.averageValue" :enabled="appearance.animations" /></span>
+            <span class="team-count num">{{ tr("{0} 人", item.count) }}</span>
           </div>
           <div v-else class="row-body player">
             <div class="identity" :class="{ pending: !item.player }">
@@ -897,9 +877,8 @@ watch([appearance, dock, dpr], relayout, { flush: "post" });
             <span v-if="item.player" class="stats">
               <Transition name="sweep" appear appear-active-class="sweep-enter-active sweep-appear">
                 <span v-if="statsReady(item.player)" class="stats-in">
-                  <span class="met num">{{ cells ? (item.player.encounters.total > 99 ? "99+" : item.player.encounters.total || "–") : overlayEncounters(item.player.encounters.total) }}</span>
+                  <span class="met num">{{ overlayEncounters(item.player.encounters.total) }}</span>
                   <AnimatedNumber v-if="deltaFor(item.player.id) != null" class="rating-delta" :class="{ gain: deltaFor(item.player.id)! > 0, loss: deltaFor(item.player.id)! < 0 }" :value="deltaFor(item.player.id)" signed :enabled="appearance.animations" />
-                  <span v-else-if="cells && postMatch && !unrankedResult" class="num">–</span>
                   <span v-else class="lv num">{{ item.player.displayLevel != null ? `Lv${item.player.displayLevel}` : "" }}</span>
                   <span class="wr num">{{ percent(item.player.profile?.ranked?.winRate) }}</span>
                   <AnimatedNumber class="elo" :value="beforeRating(item.player)" :enabled="appearance.animations" />

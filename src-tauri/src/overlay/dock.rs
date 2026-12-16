@@ -46,7 +46,7 @@ impl Dock {
                 (w - f64::from(width)) / 2.0,
                 32.0 * s - f64::from(tooltip_top),
             ),
-            Stage::Briefing => (left + 72.0 * s, 16.0 * s - f64::from(tooltip_top)),
+            Stage::Briefing => (left + 120.0 * s, 16.0 * s - f64::from(tooltip_top)),
             // 窄屏或放大后超出原版计分栏右侧留白，移到菜单下方。
             Stage::Battle
                 if w < 1.75 * f64::from(self.viewport.height) || f64::from(width) > 312.0 * s =>
@@ -58,7 +58,7 @@ impl Dock {
             }
             Stage::Battle => (
                 left + 1620.0 * s - f64::from(width),
-                20.0 * s - f64::from(tooltip_top),
+                8.0 * s - f64::from(tooltip_top),
             ),
             // 结算向上展开，窗口高度已包含顶部提示区域。
             Stage::Result => (
@@ -153,7 +153,7 @@ mod tests {
         );
         assert_eq!(
             docks.bounds(dock(Battle), 296, 68, (0, 0)),
-            at(1324, 20, 296, 68)
+            at(1324, 8, 296, 68)
         );
     }
 
@@ -162,11 +162,11 @@ mod tests {
         let docks = Docks::default();
         assert_eq!(
             docks.bounds(dock(Briefing), 456, 360, (0, 0)),
-            at(72, 16, 456, 360)
+            at(120, 16, 456, 360)
         );
         assert_eq!(
             docks.bounds(dock(Battle), 296, 68, (0, 0)),
-            at(1324, 20, 296, 68)
+            at(1324, 8, 296, 68)
         );
         assert_eq!(
             docks.bounds(dock(Battle), 500, 200, (8, 0)),
@@ -214,7 +214,7 @@ mod tests {
                 360,
                 (0, 0)
             ),
-            at(152, 116, 456, 360)
+            at(200, 116, 456, 360)
         );
         assert_eq!(
             docks.bounds(
@@ -237,7 +237,7 @@ mod tests {
         .expect("dock");
         assert_eq!(
             Docks::default().bounds(dock, 912, 720, (0, 0)),
-            at(-4336, -208, 912, 720)
+            at(-4240, -208, 912, 720)
         );
     }
 
@@ -276,12 +276,12 @@ mod tests {
         );
         assert_eq!(
             loaded.bounds(dock(Briefing), 456, 360, (0, 0)),
-            at(72, 16, 456, 360)
+            at(120, 16, 456, 360)
         );
         loaded.reset();
         assert_eq!(
             loaded.bounds(dock(Battle), 296, 68, (0, 0)),
-            at(1324, 20, 296, 68)
+            at(1324, 8, 296, 68)
         );
         assert_eq!(
             loaded.bounds(dock(Result), 300, 90, (0, 0)),
