@@ -5,7 +5,7 @@
 //! 也不额外记住贴的是哪一侧：窗口贴着哪条边，直接从位置看出来。
 
 /// 屏幕上的矩形，左上角加宽高。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Rect {
     pub x: i32,
     pub y: i32,

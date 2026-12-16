@@ -17,7 +17,12 @@ export interface OverlayAppearance {
   fadePosition: number;
   /** 左边缘保留的背景不透明度比例，0～1 */
   fadeEndOpacity: number;
-  /** 整体缩放，0.8～1.5 */
+  /** 按比赛阶段跟随游戏窗口，各阶段在自适应尺寸上独立缩放 0.8～1.3。 */
+  adaptiveLayout: boolean;
+  briefingScale: number;
+  battleScale: number;
+  resultScale: number;
+  /** 自由侧栏缩放，0.8～1.5 */
   scale: number;
   width: number;
   /** 展开玩家列表；收起时只显示计时与两队均分 */
@@ -81,6 +86,7 @@ export const defaults: Settings = {
   "ui.sortie": { height: 600, playersHeight: 400 },
   "ui.overlay": {
     opacity: 1, fadePosition: 0.5, fadeEndOpacity: 0.2, scale: 1, width: 340,
+    adaptiveLayout: true, briefingScale: 1, battleScale: 1, resultScale: 1,
     expanded: true, showExperimentalFeatures: false, airPredictionEnabled: false, airMinimized: false,
     coverTopHud: true, showPostMatch: true, autoExpand: true, collapseBeforeBattleSecs: 60, animations: true, snapEdges: true,
   },
@@ -91,6 +97,10 @@ export const defaults: Settings = {
 
 type Key = keyof typeof defaults;
 
+function stageScale(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0.8, Math.min(1.3, value)) : 1;
+}
+
 /** 读一项设置，缺的字段用默认值补上。 */
 export function useSetting<K extends Key>(
   snapshot: ShallowRef<Snapshot | null>,
@@ -100,9 +110,17 @@ export function useSetting<K extends Key>(
     const saved = snapshot.value?.ui[key];
     const base = defaults[key];
     if (saved && typeof saved === "object" && !Array.isArray(saved)) {
-      // 旧配置可能只打开了预测；与外壳一致，展示实验性功能后才允许启用。
-      if (key === "ui.overlay" && saved.showExperimentalFeatures !== true) {
-        return { ...base, ...saved, showExperimentalFeatures: false, airPredictionEnabled: false };
+      if (key === "ui.overlay") {
+        // 旧配置可能只打开了预测；与外壳一致，展示实验性功能后才允许启用。
+        const experiments = saved.showExperimentalFeatures === true;
+        return {
+          ...base, ...saved,
+          showExperimentalFeatures: experiments,
+          airPredictionEnabled: experiments && saved.airPredictionEnabled === true,
+          briefingScale: stageScale(saved.briefingScale),
+          battleScale: stageScale(saved.battleScale),
+          resultScale: stageScale(saved.resultScale),
+        };
       }
       return { ...base, ...(saved as object) } as (typeof defaults)[K];
     }

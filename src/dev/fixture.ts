@@ -1,5 +1,6 @@
 // 预览用的虚构快照：一场进行中的 5v5，玩家状态覆盖各种情况。只在 dev/ 预览页里使用。
 
+import type { DockStage } from "../shared/overlay-layout";
 import type { EncounterRow } from "../shared/bindings/EncounterRow";
 import type { HistoryRow } from "../shared/bindings/HistoryRow";
 import type { MatchReportView } from "../shared/bindings/MatchReportView";
@@ -81,12 +82,12 @@ const players: PlayerView[] = [
   player(205, "Grove", "bravo", null, { fetch: { state: "queued" } }),
 ];
 
-function average(team: "alpha" | "bravo") {
-  const rated = players.filter((p) => p.team === team && p.profile?.rating != null);
+function average(team: "alpha" | "bravo", roster = players) {
+  const rated = roster.filter((p) => p.team === team && p.profile?.rating != null);
   const sum = rated.reduce((s, p) => s + (p.profile?.rating ?? 0), 0);
   return {
     team,
-    players: players.filter((p) => p.team === team).length,
+    players: roster.filter((p) => p.team === team).length,
     rated: rated.length,
     averageRating: rated.length ? sum / rated.length : null,
   };
@@ -475,4 +476,54 @@ export function fixtureReport(id: number): MatchReportView | null {
     selfTeam: row.selfTeam,
     fetchedAt: now - 3_600_000,
   };
+}
+
+export type PreviewMode = "ranked" | "custom" | "pve";
+export const previewStages = ["waitingRoom", "loading", "deployment", "battle", "ended", "exited"] as const;
+export type PreviewStage = typeof previewStages[number];
+const initialMatch = fixtureSnapshot.current!;
+
+export function adaptiveMatch(mode: PreviewMode, stage: PreviewStage) {
+  const m = structuredClone(initialMatch);
+  m.mode = mode;
+  if (mode === "ranked") {
+    const sample = fixtureMatches.find(row => row.won === true)!;
+    // Full ratings exercise the estimated odds; the custom fixture exercises missing ratings.
+    m.players = m.players.map(p => p.id === 103 ? player(103, "Cypress", "alpha", 2560)
+      : p.id === 205 ? player(205, "Grove", "bravo", 1870) : p);
+    m.matchId = sample.matchId;
+    m.map = sample.map;
+  } else if (mode === "custom") {
+    m.players = m.players.filter(p => [101, 102, 103, 201, 202, 203].includes(p.id));
+    m.players.find(p => p.id === 203)!.team = "spectators";
+  } else {
+    m.scenario = "Example_Skirmish";
+    m.players = m.players.filter(p => p.team === "bravo").slice(0, 2);
+  }
+  m.teams = [average("alpha", m.players), average("bravo", m.players)].filter(t => t.players);
+  for (const id of Object.keys(m.labels).map(Number)) {
+    if (!m.players.some(p => p.id === id)) delete m.labels[id];
+  }
+  m.phase = stage === "battle" ? "inBattle" : stage === "exited" ? "ended" : stage;
+  m.connection = stage === "exited" ? "disconnected" : "connected";
+  m.endedAt = m.phase === "ended" ? Date.now() : null;
+  m.clock = stage === "deployment" || stage === "battle"
+    ? { startAt: Date.now() + (stage === "deployment" ? 65000 : -401000), source: "logEstimate" } : null;
+  if (stage === "waitingRoom") {
+    m.rosterKnown = false;
+    m.selfTeam = null;
+    m.teams = [];
+    m.labels = {};
+    m.connectingNames = m.players.flatMap(p => p.name ? [p.name] : []);
+    m.players.forEach(p => { p.team = null; });
+  }
+  return m;
+}
+
+export function previewDock(stage: DockStage, w: number, h: number, width: number, height: number) {
+  const s = h / 1080;
+  const left = (w - Math.min(w, h * 16 / 9)) / 2;
+  if (stage === "briefing") return { x: left + 120 * s, y: 16 * s };
+  if (stage === "result") return { x: left + Math.min(w, 1920 * s) - 60 * s - width, y: 1064 * s - height };
+  return w < 1.75 * h || width > 312 * s ? { x: w - 16 * s - width, y: 112 * s } : { x: left + 1620 * s - width, y: 8 * s };
 }

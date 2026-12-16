@@ -314,6 +314,20 @@ pub fn cursor_in_window(hwnd: *mut c_void) -> Option<(i32, i32)> {
     }
 }
 
+/// 游戏内按着鼠标时也可能切换阶段或分辨率，只接受 Windows 正在拖动本窗口的移动。
+pub fn dragging(hwnd: HWND) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GUITHREADINFO, GetGUIThreadInfo};
+    let mut info = GUITHREADINFO {
+        cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+        ..GUITHREADINFO::default()
+    };
+    // SAFETY: 只读窗口所属线程状态，输出结构在栈上并按 Win32 约定初始化。
+    unsafe {
+        let thread = GetWindowThreadProcessId(hwnd, std::ptr::null_mut());
+        thread != 0 && GetGUIThreadInfo(thread, &mut info) != 0 && info.hwndMoveSize == hwnd
+    }
+}
+
 /// 鼠标左键或右键是否按着。看的是物理按键：左右键对调后，系统拖动窗口用的是物理右键。
 /// 只读取系统状态，可以在任何线程调用。
 pub fn mouse_button_down() -> bool {

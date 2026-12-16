@@ -7,6 +7,9 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, WindowEvent};
 
+use crate::overlay::dock::{Dock, Docks};
+use crate::snap::{self, Rect};
+
 const DELAY: Duration = Duration::from_millis(450);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -37,16 +40,19 @@ impl Placement {
         })
     }
 
+    fn monitor(&self, window: &WebviewWindow) -> tauri::Result<Option<tauri::Monitor>> {
+        Ok(window
+            .available_monitors()?
+            .into_iter()
+            .find(|m| self.monitor.is_some() && m.name() == self.monitor.as_ref())
+            .or(window.primary_monitor()?))
+    }
+
     fn restore(&self, window: &WebviewWindow) -> tauri::Result<bool> {
         if self.width <= 0.0 || self.height <= 0.0 {
             return Ok(false);
         }
-        let monitor = window
-            .available_monitors()?
-            .into_iter()
-            .find(|m| self.monitor.is_some() && m.name() == self.monitor.as_ref())
-            .or(window.primary_monitor()?);
-        let Some(monitor) = monitor else {
+        let Some(monitor) = self.monitor(window)? else {
             return Ok(false);
         };
         let area = monitor.work_area();
@@ -91,54 +97,149 @@ fn axis(offset: f64, inner: f64, scale: f64, available: u32, frame: u32) -> (i32
 struct Cache {
     windows: BTreeMap<String, Placement>,
     dirty: bool,
+    docks: Docks,
+    docks_dirty: bool,
     last_change: Option<Instant>,
 }
 
 #[derive(Debug)]
 pub struct WindowMemory {
-    path: PathBuf,
+    dir: PathBuf,
     cache: Mutex<Cache>,
+}
+
+fn load<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
+    match std::fs::File::open(path) {
+        Ok(file) => serde_json::from_reader(file).unwrap_or_else(|err| {
+            tracing::warn!(error = %err, "无法读取窗口布局");
+            T::default()
+        }),
+        Err(_) => T::default(),
+    }
+}
+
+fn save(path: &Path, value: &impl Serialize, dirty: &mut bool) {
+    if !*dirty {
+        return;
+    }
+    let write = || -> std::io::Result<()> {
+        let mut file = tempfile::NamedTempFile::new_in(path.parent().expect("数据目录"))?;
+        serde_json::to_writer(file.as_file_mut(), value)?;
+        file.persist(path)?;
+        Ok(())
+    };
+    match write() {
+        Ok(()) => *dirty = false,
+        Err(err) => tracing::warn!(error = %err, "保存窗口布局失败"),
+    }
 }
 
 impl WindowMemory {
     pub fn load(dir: &Path) -> Self {
-        let path = dir.join("window-placement.json");
-        let windows = match std::fs::File::open(&path) {
-            Ok(file) => serde_json::from_reader(file).unwrap_or_else(|err| {
-                tracing::warn!(error = %err, "无法读取窗口布局");
-                BTreeMap::new()
-            }),
-            Err(_) => BTreeMap::new(),
-        };
         Self {
-            path,
+            dir: dir.to_owned(),
             cache: Mutex::new(Cache {
-                windows,
+                windows: load(&dir.join("window-placement.json")),
+                docks: load(&dir.join("overlay-docks.json")),
                 ..Cache::default()
             }),
         }
     }
 
     fn flush(&self, cache: &mut Cache) {
-        if !cache.dirty {
-            return;
-        }
-        let write = || -> std::io::Result<()> {
-            let mut file = tempfile::NamedTempFile::new_in(self.path.parent().expect("数据目录"))?;
-            serde_json::to_writer(file.as_file_mut(), &cache.windows)?;
-            file.persist(&self.path)?;
-            Ok(())
+        save(
+            &self.dir.join("window-placement.json"),
+            &cache.windows,
+            &mut cache.dirty,
+        );
+        save(
+            &self.dir.join("overlay-docks.json"),
+            &cache.docks,
+            &mut cache.docks_dirty,
+        );
+    }
+
+    pub fn dock_bounds(&self, dock: Dock, size: PhysicalSize<i32>, tooltip: (i32, i32)) -> Rect {
+        self.cache
+            .lock()
+            .expect("窗口布局")
+            .docks
+            .bounds(dock, size.width, size.height, tooltip)
+    }
+}
+
+pub fn update_docks(app: &AppHandle, update: impl FnOnce(&mut Docks)) {
+    let memory = app.state::<WindowMemory>();
+    let mut cache = memory.cache.lock().expect("窗口布局");
+    update(&mut cache.docks);
+    cache.docks_dirty = true;
+    schedule_flush(app, &mut cache);
+}
+
+/// 回到自由布局时沿用原显示器和相对工作区位置，一次性设置新尺寸，避免先跳到屏幕原点。
+pub fn free_overlay(
+    window: &WebviewWindow,
+    size: tauri::LogicalSize<f64>,
+    snap_edges: bool,
+) -> Option<Rect> {
+    let saved = window
+        .state::<WindowMemory>()
+        .cache
+        .lock()
+        .ok()?
+        .windows
+        .get(window.label())?
+        .clone();
+    let monitor = saved.monitor(window).ok()??;
+    let area = monitor.work_area();
+    let area = Rect {
+        x: area.position.x,
+        y: area.position.y,
+        width: area.size.width as i32,
+        height: area.size.height as i32,
+    };
+    Some(saved.overlay_bounds(area, monitor.scale_factor(), size, snap_edges))
+}
+
+impl Placement {
+    fn overlay_bounds(
+        &self,
+        area: Rect,
+        scale: f64,
+        size: tauri::LogicalSize<f64>,
+        snap_edges: bool,
+    ) -> Rect {
+        let (x, width) = axis(self.x, self.width, scale, area.width as u32, 0);
+        let (y, height) = axis(self.y, self.height, scale, area.height as u32, 0);
+        let saved = Rect {
+            x: area.x + x,
+            y: area.y + y,
+            width: width as i32,
+            height: height as i32,
         };
-        match write() {
-            Ok(()) => cache.dirty = false,
-            Err(err) => tracing::warn!(error = %err, "保存窗口布局失败"),
+        let size: PhysicalSize<i32> = size.to_physical(scale);
+        let width = size.width.clamp(1, area.width.max(1));
+        let height = size.height.clamp(1, area.height.max(1));
+        let (x, y) = if snap_edges {
+            snap::resize(saved, width, height, area)
+        } else {
+            (
+                saved.x.min(area.x + area.width - width),
+                saved.y.min(area.y + area.height - height),
+            )
+        };
+        Rect {
+            x,
+            y,
+            width,
+            height,
         }
     }
 }
 
 // 在主线程读取原生状态。最小化时 Windows 可能给出 (-32000, -32000)。
 fn capture(window: &WebviewWindow) {
-    if crate::overlay::tooltip_open(window) {
+    if crate::overlay::temporary_geometry(window) {
         return;
     }
     #[cfg(windows)]
@@ -176,11 +277,15 @@ fn capture(window: &WebviewWindow) {
     }
     cache.windows.insert(window.label().to_owned(), next);
     cache.dirty = true;
+    schedule_flush(window.app_handle(), &mut cache);
+}
+
+fn schedule_flush(app: &AppHandle, cache: &mut Cache) {
     if cache.last_change.replace(Instant::now()).is_some() {
         return;
     }
 
-    let app = window.app_handle().clone();
+    let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut delay = DELAY;
         loop {
@@ -261,5 +366,86 @@ mod tests {
         assert_eq!(axis(80., 600., 1.5, 1920, 24), (120, 900));
         assert_eq!(axis(900., 600., 1.5, 1024, 24), (100, 900));
         assert_eq!(axis(-30., 1200., 1., 1024, 16), (0, 1008));
+    }
+
+    #[test]
+    fn overlay_return_to_free_uses_saved_screen_dpi_and_bottom_right_snap() {
+        let saved = Placement {
+            monitor: None,
+            x: 940.,
+            y: 320.,
+            width: 340.,
+            height: 360.,
+            maximized: false,
+        };
+        let area = Rect {
+            x: -1920,
+            y: 30,
+            width: 1920,
+            height: 1020,
+        };
+        assert_eq!(
+            saved.overlay_bounds(area, 1.5, tauri::LogicalSize::new(300., 200.), false),
+            Rect {
+                x: -510,
+                y: 510,
+                width: 450,
+                height: 300
+            }
+        );
+        assert_eq!(
+            saved.overlay_bounds(area, 1.5, tauri::LogicalSize::new(300., 200.), true),
+            Rect {
+                x: -450,
+                y: 750,
+                width: 450,
+                height: 300
+            }
+        );
+    }
+
+    #[test]
+    fn overlay_offsets_survive_restart_without_overwriting_free_position() {
+        let dir = tempfile::tempdir().expect("fixture");
+        let memory = WindowMemory::load(dir.path());
+        let dock: Dock = serde_json::from_str(
+            r#"{"stage":"battle","viewport":{"x":0,"y":0,"width":1920,"height":1080}}"#,
+        )
+        .expect("dock");
+        let free = Placement {
+            monitor: None,
+            x: 170.0,
+            y: 100.0,
+            width: 340.,
+            height: 360.,
+            maximized: false,
+        };
+        {
+            let mut cache = memory.cache.lock().expect("cache");
+            cache.windows.insert("overlay".into(), free.clone());
+            cache.dirty = true;
+            cache.docks.drag(
+                dock,
+                Rect {
+                    x: 1050,
+                    y: 30,
+                    width: 296,
+                    height: 68,
+                },
+            );
+            cache.docks_dirty = true;
+            memory.flush(&mut cache);
+        }
+        let memory = WindowMemory::load(dir.path());
+        let mut cache = memory.cache.lock().expect("cache");
+        assert_eq!(cache.docks.bounds(dock, 296, 68, (0, 0)).x, 1050);
+        assert_eq!(cache.windows.get("overlay"), Some(&free));
+        cache.docks.reset();
+        cache.docks_dirty = true;
+        memory.flush(&mut cache);
+        let memory = WindowMemory::load(dir.path());
+        let cache = memory.cache.lock().expect("cache");
+        assert_eq!(cache.docks.bounds(dock, 296, 68, (0, 0)).x, 1324);
+        assert_eq!(cache.windows.get("overlay"), Some(&free));
     }
 }

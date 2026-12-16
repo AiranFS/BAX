@@ -12,7 +12,11 @@ import type { TeamOverview } from "../shared/bindings/TeamOverview";
 import { combatAxes, playerAverages, preferenceAxes, preferredModels } from "../shared/player-analysis";
 import { displaySettingsKey } from "../shared/player-display";
 import { currentRelations, overlayItems, rosterGroups } from "../shared/roster";
-import { fixtureDetail, fixtureHistory, fixtureHits, fixtureMatches, fixtureReport, fixtureSnapshot } from "./fixture";
+import type { OverlayDock } from "../shared/overlay-layout";
+import {
+  adaptiveMatch, previewStages, type PreviewStage, type PreviewMode,
+  fixtureDetail, fixtureHistory, fixtureHits, fixtureMatches, fixtureReport, fixtureSnapshot,
+} from "./fixture";
 import { demoSceneFile } from "./replay-demo-scene";
 // Anonymized forecast probabilities with representative catalog loadouts for the preview.
 import forecastExample from "./air-forecast.json";
@@ -21,8 +25,38 @@ import { autoRosterLineup, projectRosterLineup, type RosterLineup } from "../sha
 import type { EnemyAirStatus } from "../shared/air";
 import airCatalog from "../../src-tauri/src/air/catalog.json";
 
+function adaptiveMode(params: URLSearchParams): PreviewMode | null {
+  const mode = params.get("adaptive");
+  return mode === "ranked" || mode === "custom" || mode === "pve" ? mode : null;
+}
+
+function setAdaptiveScene(mode: PreviewMode, stage: PreviewStage) {
+  const m = adaptiveMatch(mode, stage);
+  fixtureSnapshot.current = m;
+  fixtureSnapshot.alert = null;
+  for (const r of fixtureSnapshot.reminders) r.fireAt = m.clock ? m.clock.startAt + r.atSecs * 1000 : null;
+}
+
+export function previewReminder() {
+  const match = fixtureSnapshot.current;
+  const rule = fixtureSnapshot.reminders[0];
+  if (!match || !rule) return;
+  fixtureSnapshot.revision++;
+  fixtureSnapshot.alert = {
+    seq: fixtureSnapshot.revision, matchId: match.matchId, ruleId: rule.id, label: rule.label, at: Date.now(),
+  };
+  void emit("bax://snapshot", structuredClone(fixtureSnapshot));
+}
+
 /** 预览页控制按钮使用虚构快照模拟阶段变化，不进入正式构建。 */
-export function previewOverlayStage(stage: "waitingRoom" | "loading" | "deployment" | "battle" | "ended" | "exited") {
+export function previewOverlayStage(stage: PreviewStage) {
+  const mode = adaptiveMode(new URLSearchParams(location.search));
+  if (mode) {
+    setAdaptiveScene(mode, stage);
+    fixtureSnapshot.revision++;
+    void emit("bax://snapshot", structuredClone(fixtureSnapshot));
+    return;
+  }
   const match = fixtureSnapshot.current;
   if (!match) return;
   match.matchId = 8999927;
@@ -252,7 +286,13 @@ function previewEnemy(lineup: RosterLineup, revision: number): EnemyAirStatus {
     nukes: fullSample ? pair(example.nukes) : null };
 }
 
-export function installMock(options: { locked?: boolean; collapsed?: boolean; playerPreview?: boolean } = {}) {
+type PreviewFit = { width: number; height: number; tooltipTop: number | null; dock?: OverlayDock | null };
+
+export function installMock(options: {
+  locked?: boolean; collapsed?: boolean; playerPreview?: boolean;
+  fitOverlay?: (fit: PreviewFit) => void;
+  resetDocks?: () => void;
+} = {}) {
   mockWindows("main");
   const params = new URLSearchParams(location.search);
   const replayFiles = new Map<number, MatchReplay>();
@@ -426,9 +466,17 @@ export function installMock(options: { locked?: boolean; collapsed?: boolean; pl
       })),
     };
   }
+  const adaptive = adaptiveMode(params);
+  if (adaptive) {
+    setAdaptiveScene(adaptive, previewStages.find(s => s === params.get("stage")) ?? "loading");
+    fixtureSnapshot.ui["ui.overlay"] = {
+      ...fixtureSnapshot.ui["ui.overlay"] as object,
+      adaptiveLayout: true, autoExpand: true, showExperimentalFeatures: false, airPredictionEnabled: false,
+    };
+  }
   let lastReminderId = Math.max(0, ...fixtureSnapshot.reminders.map(r => r.id));
   let overlayLocked = options.locked ?? false;
-  const airState = params.has("noair") ? null : previewAir();
+  const airState = adaptive || params.has("noair") ? null : previewAir();
   let banMonitorEnabled = false;
   let banMonitorAll = false;
   let demoNotice = params.has("notice");
@@ -553,7 +601,16 @@ export function installMock(options: { locked?: boolean; collapsed?: boolean; pl
       }
       case "get_air_status":
         return airState;
+      case "get_overlay_viewport":
+        return adaptive ? { x: 0, y: 0, width: innerWidth * devicePixelRatio, height: innerHeight * devicePixelRatio } : null;
+      case "fit_overlay":
+        if (adaptive) options.fitOverlay?.(args as PreviewFit);
+        return null;
+      case "reset_overlay_docks":
+        if (adaptive) options.resetDocks?.();
+        return null;
       case "get_overlay_cover":
+        if (adaptive) return { active: false, width: 0, height: 0 };
         return params.has("cover") ? { active: true, width: 622, height: 115 } : { active: false, width: 0, height: 0 };
       case "export_diag":
         return "C:\\Users\\example\\AppData\\Local\\BAX\\diag\\export\\bax-diag-20261117-203015.txt";

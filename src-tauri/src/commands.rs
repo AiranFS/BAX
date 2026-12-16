@@ -387,6 +387,16 @@ pub fn set_overlay_locked(app: AppHandle, locked: bool) -> CommandResult {
     overlay::set_locked(&app, locked, "界面").map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+pub fn get_overlay_viewport() -> Option<crate::snap::Rect> {
+    overlay::viewport()
+}
+
+#[tauri::command]
+pub fn reset_overlay_docks(app: AppHandle) -> CommandResult {
+    overlay::reset_docks(&app).map_err(|e| e.to_string())
+}
+
 /// 悬浮窗按内容报告自己的大小（逻辑像素）。开启吸附边缘时保持贴着的边，并留在屏幕里。
 #[tauri::command]
 pub fn fit_overlay(
@@ -394,8 +404,18 @@ pub fn fit_overlay(
     width: f64,
     height: f64,
     tooltip_top: Option<f64>,
+    tooltip_bottom: Option<f64>,
+    dock: Option<overlay::dock::Dock>,
 ) -> CommandResult {
-    overlay::fit(&app, width, height, tooltip_top).map_err(|e| e.to_string())
+    overlay::fit(
+        &app,
+        width,
+        height,
+        tooltip_top,
+        tooltip_bottom.unwrap_or_default(),
+        dock,
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// 悬浮窗报告锁按钮的位置（物理像素，相对窗口左上角），锁定后鼠标在这里时仍可点击。

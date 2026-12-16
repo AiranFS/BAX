@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { compactLabel, tr } from "../i18n/vue";
 import { overlayTooltipKey } from "../shared/overlay-tooltip";
+import { boardCells, dockSize, dockStage, overlayMode, visibleRows } from "../shared/overlay-layout";
+import { useOverlayDock } from "./useOverlayDock";
+import DockComparison from "./DockComparison.vue";
 import ReplayRoster from "./ReplayRoster.vue";
 import PlayerNameHover from "./PlayerNameHover.vue";
 import BattleStrip from "./BattleStrip.vue";
@@ -18,12 +21,12 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch } from "vue";
 
 import { commands, errorText, useAppStatus, useSnapshot, type HudCover } from "../shared/engine";
-import { fetchText, mapLabel, mmss, overlayEncounters, percent, phaseNames, rating } from "../shared/format";
+import { count, fetchText, mapLabel, mmss, overlayEncounters, percent, phaseNames, rating, ratio } from "../shared/format";
 import { saveSetting, useSetting } from "../shared/settings";
 import { useSkin } from "../shared/skin";
 import { useNow } from "../shared/useNow";
 import { useCurrentReport } from "../shared/useCurrentReport";
-import { logStatus, rosterSummary, waitingSummary } from "../shared/match-presentation";
+import { logStatus, matchModeNames, rosterSummary, waitingSummary } from "../shared/match-presentation";
 import AnimatedNumber from "../shared/AnimatedNumber.vue";
 import PlayerBadges from "../shared/PlayerBadges.vue";
 import UnitPreferenceBadge from "../shared/UnitPreferenceBadge.vue";
@@ -62,33 +65,23 @@ const { report: result, failure: reportFailure } = useCurrentReport(snapshot, ()
 const displayMap = computed(() => replay.value
   ? replay.value.map ?? (result.value?.matchId === replay.value.matchId ? result.value.map : null)
   : current.value?.map);
+const mode = computed(() => overlayMode(current.value, result.value));
 const ratingResults = computed(() => new Map(result.value?.analysis?.players.map(p => [p.id, p]) ?? []));
 const selfResult = computed(() => ratingResults.value.get(result.value?.selfId ?? snapshot.value?.selfId ?? -1));
 const selfDelta = computed(() => {
   const p = selfResult.value;
   return p?.newRating != null && p.oldRating != null ? p.newRating - p.oldRating : null;
 });
+const selfKD = computed(() => {
+  const p = selfResult.value;
+  return p?.destructionScore != null && p.lossesScore != null && p.lossesScore > 0
+    ? p.destructionScore / p.lossesScore : null;
+});
 function deltaFor(id: number | null) {
+  if (unrankedResult.value) return null;
   const p = id == null ? null : ratingResults.value.get(id);
   return p?.newRating != null && p.oldRating != null ? p.newRating - p.oldRating : null;
 }
-watch(() => appearance.value.expanded, value => setExpanded(value));
-let replayId: number | null = null;
-let beforeReplay = false;
-watch([current, replay, appearance, now], () => {
-  if (replay.value) {
-    if (replayId == null) beforeReplay = expanded.value;
-    if (replayId !== replay.value.matchId && appearance.value.autoExpand) setExpanded(true, true);
-    replayId = replay.value.matchId;
-    return;
-  }
-  if (replayId != null) {
-    replayId = null;
-    setExpanded(appearance.value.autoExpand ? beforeReplay : appearance.value.expanded);
-  }
-  const next = automation.update(current.value, appearance.value, now.value);
-  if (next != null) setExpanded(next, true);
-}, { immediate: true });
 
 // ---------------------------------------------------------------- 计时
 
@@ -202,7 +195,8 @@ const teamCountry = (tone: RosterGroup["tone"]) => {
 };
 watch(expanded, open => { if (!open) editing.value = false; });
 const items = computed(() => {
-  const list = lineupAvailable.value ? projectRosterLineup(current.value, automaticItems.value, activeLineup.value, editing.value, lineupAdapter.remembered.value) : automaticItems.value;
+  const projected = lineupAvailable.value ? projectRosterLineup(current.value, automaticItems.value, activeLineup.value, editing.value, lineupAdapter.remembered.value) : automaticItems.value;
+  const list = visibleRows(projected, !!dock.value && !!current.value?.rosterKnown);
   const live = new Set(list.map(item => item.key));
   for (const key of [...staggers.keys()]) if (!live.has(key)) staggers.delete(key);
   let fresh = 0;
@@ -365,9 +359,63 @@ const floatingAlerts = computed(() => battle.value?.alerts ?? []);
 const BASE_COVER_WIDTH = 622;
 const cover = ref<HudCover>({ active: false, width: 0, height: 0 });
 const hudCover = computed(() => current.value?.phase !== "ended" && captureEnabled.value && cover.value.active && appearance.value.coverTopHud && battle.value != null);
+const readingRoster = ref(false);
+const stage = computed(() => dockStage(current.value, appearance.value, !!snapshot.value?.log.selectedFile, hudCover.value, readingRoster.value));
+const { dock, dpr } = useOverlayDock(stage, () => { lastSize = ""; relayout(); });
+const cells = computed(() => dock.value?.stage === "briefing" && current.value?.rosterKnown ? boardCells(items.value) : null);
+const layout = computed(() => dock.value ? dockSize(dock.value, !!cells.value, dpr.value, appearance.value) : null);
+const countryText = (tone: RosterGroup["tone"]) => {
+  const country = teamCountry(tone);
+  return country ? countryLabel(country) : "";
+};
+const matchContext = computed(() => {
+  const m = current.value;
+  if (!m) return "";
+  if (dock.value && mode.value === "pve" && m.rosterKnown) {
+    const humans = m.players.filter(p => p.team === "alpha" || p.team === "bravo").length;
+    return "PvE · " + tr("{0} 人", humans);
+  }
+  return rosterSummary(m, result.value) || waitingSummary(m) || (dock.value ? matchModeNames[m.mode] : "");
+});
+const shortContext = computed(() => {
+  const m = current.value;
+  if (!m?.rosterKnown || dock.value?.stage !== "battle" || m.mode === "pve") return matchContext.value;
+  return `${matchModeNames[m.mode]} · ${m.players.filter(p => p.team === "alpha").length}v${m.players.filter(p => p.team === "bravo").length}`;
+});
+const unrankedResult = computed(() => dock.value?.stage === "result" && (mode.value === "custom" || mode.value === "pve"));
+const phaseText = computed(() => {
+  if (replay.value) return tr("回放");
+  if (postMatch.value) return outcome.value?.label ?? (unrankedResult.value ? tr("已结束") : tr("等待赛果"));
+  return current.value ? phaseNames[current.value.phase] : "BAX";
+});
+const clockText = computed(() => {
+  if (replay.value) return `#${replay.value.matchId}`;
+  if (dock.value?.stage !== "battle") return timer.value;
+  return elapsed.value == null ? tr("未校准") : mmss(Math.abs(elapsed.value));
+});
+
+watch(() => appearance.value.expanded, value => setExpanded(value));
+let replayId: number | null = null;
+let beforeReplay = false;
+watch([current, replay, appearance, now, dock], () => {
+  if (replay.value) {
+    if (replayId == null) beforeReplay = expanded.value;
+    if (replayId !== replay.value.matchId && appearance.value.autoExpand) setExpanded(true, true);
+    replayId = replay.value.matchId;
+    return;
+  }
+  if (replayId != null) {
+    replayId = null;
+    setExpanded(appearance.value.autoExpand ? beforeReplay : appearance.value.expanded);
+  }
+  const next = automation.update(current.value, appearance.value, now.value, dock.value?.stage);
+  readingRoster.value = automation.readingRoster;
+  if (next != null) setExpanded(next, true);
+}, { immediate: true });
+
 const hudZoom = computed(() => (hudCover.value && cover.value.width > 0
   ? cover.value.width / BASE_COVER_WIDTH
-  : appearance.value.scale));
+  : layout.value?.zoom ?? appearance.value.scale));
 watch([hudCover, hudZoom], async () => { await nextTick(); relayout(); });
 
 // 空军计时：部署阶段和对局中显示。内容和计时都由外壳给出。
@@ -461,6 +509,7 @@ function reportHotspot() {
     pushEl(panel.value?.querySelector(".cover-air"));
     pushEl(panel.value?.querySelector(".cover-expand"));
   }
+  if (dock.value) pushEl(panel.value?.querySelector(".dock-expand"));
   const key = JSON.stringify([hotspot, extra]);
   if (key === lastHotspot) return;
   lastHotspot = key;
@@ -494,8 +543,9 @@ provide(overlayTooltipKey, {
     const rect = panel.value!.getBoundingClientRect();
     const monitorTop = (screen as Screen & { availTop?: number }).availTop ?? 0;
     if (!tipOpen) {
-      baseScreenTop = window.screenY + rect.top - monitorTop;
-      tipWorkHeight = screen.availHeight;
+      const game = dock.value?.viewport;
+      baseScreenTop = window.screenY + rect.top - (game ? game.y / dpr.value : monitorTop);
+      tipWorkHeight = game ? game.height / dpr.value : screen.availHeight;
     }
     return { width: rect.width, height: tipWorkHeight, panelTop: rect.top, originTop: rect.top - tipTop.value, panelLeft: rect.left,
       panelHeight: rect.height, screenTop: baseScreenTop };
@@ -535,13 +585,14 @@ async function fitWindow() {
   const width = Math.ceil(rect.width);
   const height = Math.ceil(rect.height + tipTop.value + tipBottom);
   const inset = tipOpen ? tipTop.value : null;
-  const key = `${width}x${height}/${inset}`;
+  // A stage, monitor or client move can change the anchor without changing content size.
+  const key = JSON.stringify([width, height, inset, dock.value, tipBottom, dpr.value]);
   if (key === lastSize || width === 0 || height === 0) return;
   lastSize = key;
   // 由外壳改大小：开启吸附边缘时要和位置一起算（贴着下边展开时保持贴边）
   fitting = true;
   try {
-    await commands.fitOverlay(width, height, inset);
+    await commands.fitOverlay(width, height, inset, dock.value, tipBottom);
   } catch {
     lastSize = "";
   } finally {
@@ -592,7 +643,7 @@ onUnmounted(() => {
 });
 watch(items, animateRosterChanges);
 watch([items, editing, expanded, lineupAvailable], () => reportHotspot(), { flush: "post" });
-watch(appearance, () => requestAnimationFrame(relayout));
+watch([appearance, dock, dpr], relayout, { flush: "post" });
 </script>
 
 <template>
@@ -601,14 +652,15 @@ watch(appearance, () => requestAnimationFrame(relayout));
     class="overlay-root"
     :style="{
       zoom: hudZoom,
-      width: (hudCover ? BASE_COVER_WIDTH : Math.min(appearance.width, workArea.width / appearance.scale)) + 'px',
+      width: (hudCover ? BASE_COVER_WIDTH : layout?.width ?? Math.min(appearance.width, workArea.width / appearance.scale)) + 'px',
     }"
   >
   <div
     ref="panel"
     @scroll.passive="reportHotspot"
     class="panel"
-    :class="{ unlocked: !locked, 'hud-cover': hudCover, alerting: activeAlert, 'automatic-motion': automaticMotion, 'no-motion': !appearance.animations }"
+    :data-dock="dock?.stage"
+    :class="{ paired: cells, folded: !expanded, unlocked: !locked, 'hud-cover': hudCover, alerting: activeAlert, 'automatic-motion': automaticMotion, 'no-motion': !appearance.animations }"
     :data-tauri-drag-region="hudCover && !locked ? '' : undefined"
     :style="{
       '--bax-opacity': hudCover ? 1 : appearance.opacity,
@@ -616,7 +668,7 @@ watch(appearance, () => requestAnimationFrame(relayout));
       '--bax-edge-opacity': hudCover ? 1 : appearance.opacity * appearance.fadeEndOpacity,
       '--bax-cover-height': hudCover && cover.height ? `${cover.height / hudZoom}px` : undefined,
       top: tipTop / hudZoom + 'px',
-      maxHeight: workArea.height / hudZoom + 'px',
+      maxHeight: (layout?.maxHeight ?? workArea.height / hudZoom) + 'px',
     }"
   >
     <div v-if="hudCover" class="cover-tools">
@@ -650,17 +702,23 @@ watch(appearance, () => requestAnimationFrame(relayout));
 
     <header v-if="!hudCover" :data-tauri-drag-region="locked ? undefined : ''">
       <span class="phase" :class="[current?.phase, outcome && 'verdict', outcome?.tone]" :data-tauri-drag-region="locked ? undefined : ''">
-        {{ replay ? tr("回放") : postMatch ? outcome?.label ?? tr("等待赛果") : current ? phaseNames[current.phase] : "BAX" }}
+        {{ phaseText }}
       </span>
-      <span class="map" :title="displayMap ? mapLabel(displayMap) : undefined" :data-tauri-drag-region="locked ? undefined : ''">{{ displayMap ? mapLabel(displayMap) : "" }}</span>
-      <span v-if="current?.phase !== 'ended'" class="timer num" :class="{ countdown: countingDown, 'replay-id': !!replay }">{{ replay ? `#${replay.matchId}` : timer }}</span>
+      <span v-if="dock && !postMatch" class="context" :title="matchContext" :data-tauri-drag-region="locked ? undefined : ''">{{ shortContext }}</span>
+      <span v-if="dock?.stage !== 'battle'" class="map" :title="displayMap ? mapLabel(displayMap) : undefined" :data-tauri-drag-region="locked ? undefined : ''">{{ displayMap ? mapLabel(displayMap) : "" }}</span>
+      <span v-if="current?.phase !== 'ended'" class="timer num" :class="{ countdown: countingDown, 'replay-id': !!replay }">{{ clockText }}</span>
       <span class="tools">
+        <button v-if="dock && expanded && canEditTeam" data-lineup-action class="edit" :aria-expanded="editing" :title="editing ? tr('完成') : tr('编辑队伍')" @click="editing = !editing">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path :d="editing ? 'M3 8l3 3 7-7' : 'M2 14l.8-3.6L11.4 2l2.6 2.6L5.6 13.2z M9.6 3.8l2.6 2.6'" />
+          </svg>
+        </button>
+        <button v-if="!locked || dock" class="dock-expand" :title="expanded ? tr('收起') : tr('展开')" :aria-expanded="expanded" @click="toggleExpanded">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path class="expand-chevron" :class="{ expanded: dock?.stage === 'result' ? !expanded : expanded }" d="M3.5 6L8 10.5L12.5 6" />
+          </svg>
+        </button>
         <template v-if="!locked">
-          <button :title="expanded ? tr('收起') : tr('展开')" :aria-expanded="expanded" @click="toggleExpanded">
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path class="expand-chevron" :class="{ expanded }" d="M3.5 6L8 10.5L12.5 6" />
-            </svg>
-          </button>
           <button v-if="captureAvailable" :title="appearance.coverTopHud ? tr('对局中的布局：顶部计分栏。点击改为侧栏') : tr('对局中的布局：侧栏。点击改为顶部计分栏')" :aria-pressed="appearance.coverTopHud" @click="toggleLayout">
             <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3" width="11" height="10" rx="1.5" /><path :d="appearance.coverTopHud ? 'M2.5 6.5h11' : 'M9.5 3v10'" /></svg>
           </button>
@@ -684,13 +742,19 @@ watch(appearance, () => requestAnimationFrame(relayout));
         </button>
       </span>
     </header>
-    <div v-if="current && !hudCover" class="match-meta" :class="{ 'compact-result': postMatch && !expanded }">
-      <div class="match-context" role="status">{{ rosterSummary(current, result) || waitingSummary(current) }}</div>
+    <div v-if="current && !hudCover && (!dock || postMatch)" class="match-meta" :class="{ 'compact-result': postMatch && !expanded }">
+      <div class="match-context" role="status">{{ matchContext }}</div>
       <div v-if="postMatch" class="result-summary" role="status">
-        <template v-if="selfDelta != null">
+        <template v-if="selfDelta != null && !unrankedResult">
           <span class="result-name">{{ expanded ? tr("本场 ELO") : "ELO" }}</span>
           <AnimatedNumber :key="current.matchId" class="result-delta" :class="{ gain: selfDelta > 0, loss: selfDelta < 0 }" :value="selfDelta" signed :enabled="appearance.animations" />
           <span class="result-total">{{ rating(selfResult?.oldRating) }} → {{ rating(selfResult?.newRating) }}</span>
+        </template>
+        <template v-else-if="unrankedResult">
+          <span v-if="result?.analysis?.alphaPoints != null && result.analysis.bravoPoints != null" class="score num">
+            A {{ result.analysis.alphaPoints }} : {{ result.analysis.bravoPoints }} B
+          </span>
+          <span v-else class="num">#{{ current.matchId }}</span>
         </template>
         <span v-else class="next">{{ result ? tr("本场没有 ELO 变化数据") : tr("比赛已结束 · 等待加分数据") }}</span>
       </div>
@@ -703,6 +767,16 @@ watch(appearance, () => requestAnimationFrame(relayout));
       </div></div>
     </div>
 
+    <div v-if="dock?.stage === 'result' && (selfResult?.destructionScore != null || selfResult?.lossesScore != null)"
+      class="result-stats num">
+      <span>{{ tr("摧毁分") }} <b>{{ count(selfResult.destructionScore) }}</b></span>
+      <span>{{ tr("损失分") }} <b>{{ count(selfResult.lossesScore) }}</b></span>
+      <span :title="tr('摧毁分 ÷ 损失分')">K/D <b>{{ ratio(selfKD) }}</b></span>
+    </div>
+    <DockComparison v-if="dock && !postMatch && current?.rosterKnown && !editing && (!expanded || cells)"
+      :groups="teams" :mode="mode" :stage="dock.stage" :animations="appearance.animations"
+      :expanded="expanded" :country="countryText" />
+
     <div v-if="activeAlert" class="alert">
       <span class="alert-icon">⏰</span>
       <svg class="alert-dial" viewBox="0 0 16 16" aria-hidden="true">
@@ -712,16 +786,19 @@ watch(appearance, () => requestAnimationFrame(relayout));
       {{ activeAlert.label }}
     </div>
     <div v-else-if="!hudCover && nextReminder && current?.phase !== 'ended'" class="next">
-      {{ tr("{0} · 还有", nextReminder.label) }} <span class="num">{{ reminderTime }}</span>
+      <span class="reminder-label" :title="nextReminder.label">{{ tr("{0} · 还有", nextReminder.label) }}</span> <span class="num">{{ reminderTime }}</span>
     </div>
 
     <ReplayRoster v-if="replay" :replay="replay" :report="result" :self-id="snapshot?.selfId ?? null" :expanded="expanded"
       @player="id => run(() => commands.openBatracePlayer(id))" />
     <template v-else-if="current">
       <div class="reveal roster-reveal" :class="{ visible: expanded }" :aria-hidden="!expanded" :inert="!expanded" @keydown.esc="editing = false"><div class="reveal-content">
-      <div v-if="canEditTeam" class="inline-toolbar">
+      <div v-if="dock?.stage === 'battle' && !editing" class="detail-map">
+        {{ [displayMap && mapLabel(displayMap), shortContext !== matchContext && matchContext].filter(Boolean).join(" · ") }}
+      </div>
+      <div v-if="canEditTeam && (!dock || editing)" class="inline-toolbar">
         <span v-if="editing" role="status">{{ saving || changingCountry ? tr("保存中…") : tr("勾选记住队友 · 自动保存") }}</span>
-        <button data-lineup-action type="button" :aria-expanded="editing" @click="editing = !editing">{{ editing ? tr("完成") : tr("编辑队伍") }}</button>
+        <button v-if="!dock" data-lineup-action type="button" :aria-expanded="editing" @click="editing = !editing">{{ editing ? tr("完成") : tr("编辑队伍") }}</button>
       </div>
       <TransitionGroup ref="roster" tag="ul" name="row" class="roster" :class="{ editing }" :style="{ '--n': items.length }">
         <li
@@ -730,7 +807,7 @@ watch(appearance, () => requestAnimationFrame(relayout));
           :data-key="item.key"
           class="row"
           :class="[item.kind, item.tone, item.kind === 'player' && item.player ? { self: item.player.isSelf, stale: item.player.profile && !item.player.profileCurrent } : null]"
-          :style="{ '--d': `${staggers.get(item.key) ?? 0}ms`, '--i': index }"
+          :style="{ '--d': `${staggers.get(item.key) ?? 0}ms`, '--i': index, gridArea: cells?.[index] }"
           :title="item.kind === 'player' && item.player ? playerTitle(item.player) : undefined"
         ><div class="row-clip">
           <div v-if="item.kind === 'head'" class="row-body team-head">
@@ -793,7 +870,7 @@ watch(appearance, () => requestAnimationFrame(relayout));
       <AirPanel v-if="air && airShown" :air="air" :minimized="appearance.airMinimized" @toggle="toggleAir" :post="airPost" :match-key="airMatchKey" :show-own="captureEnabled" :show-forecast="forecastEligible" />
     </div></div>
       </div></div>
-      <div v-if="meter" class="reveal meter-reveal" :class="{ visible: meterVisible, dropping: meterDropping }" :aria-hidden="!meterVisible" :inert="!meterVisible"><div class="reveal-content">
+      <div v-if="!dock && meter" class="reveal meter-reveal" :class="{ visible: meterVisible, dropping: meterDropping }" :aria-hidden="!meterVisible" :inert="!meterVisible"><div class="reveal-content">
       <section class="meter" :title="meter.title">
         <div class="meter-head">
           <span class="side" :class="meter.left.tone">
@@ -841,6 +918,7 @@ watch(appearance, () => requestAnimationFrame(relayout));
   </div>
 </template>
 
+<style scoped src="./adaptive.css"></style>
 <style scoped>
 .overlay-root {
   background: transparent;

@@ -22,6 +22,7 @@ use tauri::{
 use crate::app::AppState;
 use crate::{placement, snap};
 
+pub(crate) mod dock;
 #[cfg(any(windows, test))]
 mod recovery;
 
@@ -132,11 +133,33 @@ struct Pointer {
     generation: u64,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+struct Layout {
+    dock: Option<dock::Dock>,
+    cover: bool,
+    tooltip_top: Option<f64>,
+}
+
+impl Layout {
+    fn temporary(self) -> bool {
+        self.dock.is_some() || self.cover || self.tooltip_top.is_some()
+    }
+
+    fn restores_free(self, previous: Self) -> bool {
+        self.dock.is_none() && !self.cover && (previous.dock.is_some() || previous.cover)
+    }
+
+    fn dragged(self, native_drag: bool) -> Option<dock::Dock> {
+        self.dock
+            .filter(|_| native_drag && self.tooltip_top.is_none())
+    }
+}
+
 /// 悬浮窗自己的状态。
 #[derive(Debug, Default)]
 struct OverlayState {
     settings: Mutex<WindowSettings>,
-    tooltip_top: Mutex<Option<f64>>,
+    layout: Mutex<Layout>,
     cover_view: Mutex<HudCover>,
     /// 用户主动拖动过悬浮窗后不再自动归位到顶部正中，保持完全自由滑动。
     cover_user_moved: AtomicBool,
@@ -212,14 +235,35 @@ pub fn create(
 
     let handle = app.clone();
     window.on_window_event(move |event| {
-        if let WindowEvent::Moved(_) = event {
+        if let WindowEvent::Moved(position) = event {
+            let overlay = handle.state::<OverlayState>();
+            let layout = *overlay.layout.lock().expect("悬浮窗布局");
             #[cfg(windows)]
-            if crate::win32::mouse_button_down() {
-                handle
-                    .state::<OverlayState>()
-                    .cover_user_moved
-                    .store(true, Ordering::SeqCst);
+            {
+                let Some(window) = handle.get_webview_window(LABEL) else {
+                    return;
+                };
+                let dragging = window
+                    .hwnd()
+                    .is_ok_and(|hwnd| crate::win32::dragging(hwnd.0));
+                if let Some(dock) = layout.dragged(dragging) {
+                    if let Ok(size) = window.outer_size() {
+                        let rect = snap::Rect {
+                            x: position.x,
+                            y: position.y,
+                            width: size.width as i32,
+                            height: size.height as i32,
+                        };
+                        placement::update_docks(&handle, |docks| docks.drag(dock, rect));
+                    }
+                } else if layout.dock.is_some() {
+                    return;
+                } else if dragging {
+                    overlay.cover_user_moved.store(true, Ordering::SeqCst);
+                }
             }
+            #[cfg(not(windows))]
+            let _ = (position, layout);
             schedule_snap(&handle);
         }
     });
@@ -730,8 +774,25 @@ fn snap_to_edges(app: &AppHandle) {
     let (Some((rect, area)), Ok(scale)) = (geometry(&window), window.scale_factor()) else {
         return;
     };
-    let distance = (SNAP_DISTANCE * scale).round() as i32;
-    let (x, y) = snap::snap(rect, area, distance);
+    let layout = *app
+        .state::<OverlayState>()
+        .layout
+        .lock()
+        .expect("悬浮窗布局");
+    if layout.tooltip_top.is_some() {
+        return;
+    }
+    let (x, y) = if let Some(dock) = layout.dock {
+        let size = PhysicalSize::new(rect.width, rect.height);
+        let target = app
+            .state::<placement::WindowMemory>()
+            .dock_bounds(dock, size, (0, 0));
+        (target.x, target.y)
+    } else if snap_enabled(app) {
+        snap::snap(rect, area, (SNAP_DISTANCE * scale).round() as i32)
+    } else {
+        return;
+    };
     if (x, y) == (rect.x, rect.y) {
         return;
     }
@@ -741,30 +802,70 @@ fn snap_to_edges(app: &AppHandle) {
     }
 }
 
-pub(crate) fn tooltip_open(window: &WebviewWindow) -> bool {
+pub(crate) fn temporary_geometry(window: &WebviewWindow) -> bool {
     window.label() == LABEL
-        && window
-            .try_state::<OverlayState>()
-            .is_some_and(|state| state.tooltip_top.lock().expect("悬浮窗提示位置").is_some())
+        && window.try_state::<OverlayState>().is_some_and(|state| {
+            state.layout.lock().expect("悬浮窗布局").temporary()
+                || state.cover_view.lock().expect("计分栏").active
+        })
 }
 
-/// 页面按内容报告的大小，逻辑像素。开启吸附边缘时，位置和大小一起算、一次改完：
-/// 贴着下边展开时窗口不会先往下长再跳回来。
+pub fn viewport() -> Option<snap::Rect> {
+    #[cfg(windows)]
+    {
+        crate::win32::game_client_screen_rect().map(|(x, y, width, height)| snap::Rect {
+            x,
+            y,
+            width,
+            height,
+        })
+    }
+    #[cfg(not(windows))]
+    None
+}
+
+pub fn reset_docks(app: &AppHandle) -> tauri::Result<()> {
+    placement::update_docks(app, dock::Docks::reset);
+    app.emit_to(LABEL, "bax://overlay-docks-reset", ())
+}
+
+/// 页面按内容报告逻辑尺寸；阶段锚点始终以游戏客户区的物理像素为准。
 pub fn fit(
     app: &AppHandle,
     width: f64,
     height: f64,
     tooltip_top: Option<f64>,
+    tooltip_bottom: f64,
+    dock: Option<dock::Dock>,
 ) -> tauri::Result<()> {
     let Some(window) = app.get_webview_window(LABEL) else {
         return Ok(());
     };
     let logical = LogicalSize::new(width, height);
     let overlay = app.state::<OverlayState>();
-    let previous = std::mem::replace(
-        &mut *overlay.tooltip_top.lock().expect("悬浮窗提示位置"),
+    let layout = Layout {
+        dock: dock.filter(dock::Dock::valid),
+        cover: get_cover(app).active && dock.is_none(),
         tooltip_top,
-    );
+    };
+    let previous = std::mem::replace(&mut *overlay.layout.lock().expect("悬浮窗布局"), layout);
+    // 调整窗口会同步触发移动、缩放回调，在调用系统前切换状态并释放锁。
+    if let Some(dock) = layout.dock {
+        let scale = window.scale_factor()?;
+        let size = logical.to_physical(scale);
+        let top = (tooltip_top.unwrap_or_default() * scale).round() as i32;
+        let bottom = (tooltip_bottom * scale).round() as i32;
+        let rect = app
+            .state::<placement::WindowMemory>()
+            .dock_bounds(dock, size, (top, bottom));
+        return set_bounds(&window, rect);
+    }
+    if layout.restores_free(previous)
+        && let Some(rect) = placement::free_overlay(&window, logical, snap_enabled(app))
+    {
+        return set_bounds(&window, rect);
+    }
+    let previous = previous.tooltip_top;
     let tooltip_resize = previous.is_some() || tooltip_top.is_some();
     let geometry = (tooltip_resize || snap_enabled(app))
         .then(|| geometry(&window))
@@ -784,17 +885,35 @@ pub fn fit(
     } else {
         snap::resize(rect, size.width, size.height, area)
     };
+    set_bounds(
+        &window,
+        snap::Rect {
+            x,
+            y,
+            width: size.width,
+            height: size.height,
+        },
+    )
+}
+
+fn set_bounds(window: &WebviewWindow, rect: snap::Rect) -> tauri::Result<()> {
+    let snap::Rect {
+        x,
+        y,
+        width,
+        height,
+    } = rect;
     #[cfg(windows)]
     {
         let hwnd = window.hwnd()?;
-        if !crate::win32::set_bounds(hwnd.0, x, y, size.width, size.height) {
+        if !crate::win32::set_bounds(hwnd.0, x, y, width, height) {
             tracing::warn!("调整悬浮窗大小失败");
         }
         Ok(())
     }
     #[cfg(not(windows))]
     {
-        window.set_size(size)?;
+        window.set_size(PhysicalSize::new(width as u32, height as u32))?;
         window.set_position(PhysicalPosition::new(x, y))
     }
 }
@@ -811,24 +930,20 @@ fn schedule_snap(app: &AppHandle) {
         if superseded() {
             return;
         }
-        if snap_enabled(&app)
-            && app
-                .state::<OverlayState>()
-                .tooltip_top
-                .lock()
-                .expect("悬浮窗提示位置")
-                .is_none()
-        {
-            // 拖动时按住鼠标不动不会产生移动事件，等松手再贴边
-            #[cfg(windows)]
-            while crate::win32::mouse_button_down() {
-                tokio::time::sleep(POLL_INTERVAL).await;
-                if superseded() {
-                    return;
-                }
+        // 拖动时按住鼠标不动不会产生移动事件，等松手再贴边。
+        #[cfg(windows)]
+        while crate::win32::mouse_button_down() {
+            tokio::time::sleep(POLL_INTERVAL).await;
+            if superseded() {
+                return;
             }
-            snap_to_edges(&app);
         }
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if moves.load(Ordering::SeqCst) == ticket {
+                snap_to_edges(&handle);
+            }
+        });
     });
 }
 
@@ -848,6 +963,37 @@ fn save(app: &AppHandle, settings: WindowSettings) {
 #[cfg(test)]
 mod appearance_tests {
     use super::*;
+
+    #[test]
+    fn native_overlay_moves_and_tooltips_cannot_pollute_free_or_drag_positions() {
+        let dock = serde_json::from_str(
+            r#"{"stage":"briefing","viewport":{"x":0,"y":0,"width":1920,"height":1080}}"#,
+        )
+        .expect("dock");
+        let free = Layout::default();
+        let game = Layout {
+            dock: Some(dock),
+            ..free
+        };
+        let tip = Layout {
+            tooltip_top: Some(0.0),
+            ..game
+        };
+        let legacy = Layout {
+            cover: true,
+            ..free
+        };
+        assert!(game.temporary() && tip.temporary() && legacy.temporary());
+        assert!(!free.temporary());
+        assert_eq!(game.dragged(false), None);
+        assert_eq!(game.dragged(true), Some(dock));
+        assert_eq!(tip.dragged(true), None);
+        assert!(free.restores_free(game));
+        assert!(free.restores_free(legacy));
+        assert!(!legacy.restores_free(game));
+        assert!(!game.restores_free(tip));
+        assert!(!free.restores_free(free));
+    }
 
     #[test]
     fn hud_cover_fits_small_clients_and_scales_to_4k() {

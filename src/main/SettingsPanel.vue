@@ -112,12 +112,29 @@ async function changeExperiment(key: "showExperimentalFeatures" | "airPrediction
   }
 }
 const battle = useSetting(snapshot, "ui.battle");
-const overlaySliders = [
+const overlayStages = [
+  { key: "briefingScale", label: "加载名单", description: "左上双栏显示双方名单。名单与部署同时到达时保留 10 秒阅读时间。" },
+  { key: "battleScale", label: "部署与战斗", description: "游戏计分栏右侧显示日志计时和提醒，可手动展开名单。" },
+  { key: "resultScale", label: "赛后摘要", description: "右下角显示对局摘要，向上展开详情。" },
+] as const;
+type StageScale = typeof overlayStages[number]["key"];
+const stagePreview = ref<{ key: StageScale; percent: number } | null>(null);
+const stagePercent = (key: StageScale) =>
+  stagePreview.value?.key === key ? stagePreview.value.percent : Math.round(appearance.value[key] * 100);
+
+async function changeStageScale(key: StageScale, event: Event) {
+  const value = (event.target as HTMLInputElement).valueAsNumber / 100;
+  await run(() => saveSetting(appearance.value, "ui.overlay", { [key]: value }));
+  stagePreview.value = null;
+}
+
+const sliders = [
   { key: "scale", get label() { return tr("缩放"); }, min: 80, max: 150, step: 5 },
   { key: "opacity", get label() { return tr("背景不透明度"); }, min: 30, max: 100, step: 1 },
   { key: "fadePosition", get label() { return tr("渐变起点位置"); }, min: 0, max: 100, step: 1 },
   { key: "fadeEndOpacity", get label() { return tr("渐变末端不透明度"); }, min: 0, max: 100, step: 1 },
 ] as const;
+const overlaySliders = computed(() => sliders.filter(slider => slider.key !== "scale" || !appearance.value.adaptiveLayout));
 function changeWidth(event: Event) {
   const input = event.target as HTMLInputElement;
   if (!input.value || !input.validity.valid) {
@@ -402,22 +419,49 @@ async function exportDiag() {
 
   <section id="overlay-layout" class="card" aria-labelledby="overlay-settings-heading">
     <h2 id="overlay-settings-heading">{{ tr("悬浮窗") }}</h2>
-    <!-- Legacy capture controls are retained for the opt-in build. -->
-    <template v-if="status?.windowCaptureAvailable">
     <h3 id="overlay-layout-heading">{{ tr("对局中的布局") }}</h3>
     <div class="layout-choice" role="radiogroup" aria-labelledby="overlay-layout-heading">
-      <label class="layout-option" :class="{ chosen: !appearance.coverTopHud }">
-        <input type="radio" name="overlay-layout" :checked="!appearance.coverTopHud" @change="run(() => saveSetting(appearance, 'ui.overlay', { coverTopHud: false }))" />
-        <svg viewBox="0 0 32 22" aria-hidden="true"><rect x="1" y="1" width="30" height="20" rx="2" /><rect class="fill" x="21" y="3.5" width="8" height="15" rx="1" /></svg>
-        <span><b>{{ tr("侧栏") }}</b><small>{{ tr("在可移动的侧栏中显示战况、空军计时和玩家名单，可调整宽度和透明度。") }}</small></span>
+      <label class="layout-option" :class="{ chosen: appearance.adaptiveLayout }">
+        <input type="radio" name="overlay-layout" :checked="appearance.adaptiveLayout" @change="run(() => saveSetting(appearance, 'ui.overlay', { adaptiveLayout: true }))" />
+        <svg viewBox="0 0 32 22" aria-hidden="true">
+          <rect x="1" y="1" width="30" height="20" rx="2" />
+          <path class="fill" d="M4 4h5v7H4zM10 4h5v7h-5zM21 4h7v3h-7zM18 14h10v4H18z" />
+        </svg>
+        <span><b>{{ tr("游戏自适应") }}</b><small>{{ tr("随游戏窗口大小和比赛阶段调整，无需采集画面。") }}</small></span>
       </label>
-      <label class="layout-option" :class="{ chosen: appearance.coverTopHud }">
-        <input type="radio" name="overlay-layout" :checked="appearance.coverTopHud" @change="run(() => saveSetting(appearance, 'ui.overlay', { coverTopHud: true }))" />
-        <svg viewBox="0 0 32 22" aria-hidden="true"><rect x="1" y="1" width="30" height="20" rx="2" /><rect class="fill" x="8" y="1" width="16" height="5" rx="1" /></svg>
-        <span><b>{{ tr("顶部计分栏") }}</b><small>{{ tr("用不透明的横条覆盖游戏顶部的计分栏，解锁后可拖动。") }}</small></span>
+      <label class="layout-option" :class="{ chosen: !appearance.adaptiveLayout }">
+        <input type="radio" name="overlay-layout" :checked="!appearance.adaptiveLayout" @change="run(() => saveSetting(appearance, 'ui.overlay', { adaptiveLayout: false }))" />
+        <svg viewBox="0 0 32 22" aria-hidden="true"><rect x="1" y="1" width="30" height="20" rx="2" /><rect class="fill" x="21" y="3.5" width="8" height="15" rx="1" /></svg>
+        <span><b>{{ tr("自由侧栏") }}</b><small>{{ tr("全程使用同一侧栏。窗口宽度、整体缩放和贴边仅在此模式生效。") }}</small></span>
       </label>
     </div>
-    <p class="hint">{{ tr("只在对局进行中、读到游戏计分栏之后生效，开局前和结束后都是侧栏。解锁悬浮窗后，点它右上角的布局按钮也能切换。") }}</p>
+    <template v-if="appearance.adaptiveLayout">
+      <div class="row stage-heading">
+        <h3 id="stage-scales">{{ tr("分阶段缩放") }}</h3>
+        <span class="hint">{{ tr("解锁后拖动悬浮窗，各阶段分别记住位置。") }}</span>
+        <button class="small" @click="run(commands.resetOverlayDocks, '已重置三阶段位置，保留缩放比例')">{{ tr("重置三阶段位置") }}</button>
+      </div>
+      <div role="group" aria-labelledby="stage-scales">
+        <div v-for="stage in overlayStages" :key="stage.key" class="stage-row">
+          <div class="stage-caption">
+            <label :for="`overlay-${stage.key}`">{{ tr(stage.label) }}</label>
+            <div :id="`hint-${stage.key}`" class="hint">
+              {{ stage.key === 'resultScale' && !appearance.showPostMatch ? tr("赛后展示已关闭，可在下方开启。") : tr(stage.description) }}
+            </div>
+          </div>
+          <div class="stage-control">
+            <input
+              :id="`overlay-${stage.key}`" type="range" min="80" max="130" step="5"
+              :disabled="stage.key === 'resultScale' && !appearance.showPostMatch"
+              :aria-describedby="`hint-${stage.key}`"
+              :value="stagePercent(stage.key)" :aria-valuetext="`${stagePercent(stage.key)}%`"
+              @input="stagePreview = { key: stage.key, percent: ($event.target as HTMLInputElement).valueAsNumber }"
+              @change="changeStageScale(stage.key, $event)"
+            />
+            <span class="num">{{ stagePercent(stage.key) }}%</span>
+          </div>
+        </div>
+      </div>
     </template>
     <h3>{{ tr("窗口") }}</h3>
     <div class="grid">
@@ -430,26 +474,36 @@ async function exportDiag() {
       <label>{{ tr("锁定") }}</label>
       <div class="row">
         <span :class="status?.overlayLocked ? 'ok' : 'hint'">
-          {{ status?.overlayLocked ? tr("已锁定：鼠标穿透到游戏，只有锁按钮可以点") : tr("未锁定：可以拖动、点击悬浮窗上的按钮") }}
+          {{ status?.overlayLocked ? tr("已锁定：操作穿透到游戏，悬浮窗快捷按钮仍可点击") : tr("未锁定：可以拖动、点击悬浮窗上的按钮") }}
         </span>
         <button @click="run(() => commands.setOverlayLocked(!status?.overlayLocked), '已切换')">
           {{ status?.overlayLocked ? tr("解锁") : tr("锁定") }}
         </button>
       </div>
-      <label>{{ tr("吸附边缘") }}</label>
-      <label class="check"><input type="checkbox" :checked="appearance.snapEdges" @change="run(() => saveSetting(appearance, 'ui.overlay', { snapEdges: ($event.target as HTMLInputElement).checked }))" />{{ tr("拖动松手后靠近屏幕边缘时贴边，展开收起时保持贴边") }}</label>
+      <template v-if="!appearance.adaptiveLayout">
+        <label for="overlay-snap">{{ tr("吸附边缘") }}</label>
+        <label class="check"><input id="overlay-snap" type="checkbox" :checked="appearance.snapEdges" @change="run(() => saveSetting(appearance, 'ui.overlay', { snapEdges: ($event.target as HTMLInputElement).checked }))" />{{ tr("拖动松手后靠近屏幕边缘时贴边，展开收起时保持贴边") }}</label>
+      </template>
+      <!-- Legacy capture controls are retained for the opt-in build. -->
       <template v-if="status?.windowCaptureAvailable">
-      <label for="overlay-capture">{{ tr("游戏画面采集") }}</label>
-      <label class="check">
-        <input id="overlay-capture" type="checkbox" :checked="battle.enabled" @change="run(() => saveSetting(battle, 'ui.battle', { enabled: ($event.target as HTMLInputElement).checked }))" />
-        {{ tr("仅读取前台游戏窗口，Windows 可能显示采集边框。关闭后仍显示玩家名单和对局计时。") }}
-      </label>
+        <label for="overlay-capture">{{ tr("游戏画面采集") }}</label>
+        <label class="check">
+          <input id="overlay-capture" type="checkbox" :checked="battle.enabled" @change="run(() => saveSetting(battle, 'ui.battle', { enabled: ($event.target as HTMLInputElement).checked }))" />
+          {{ tr("仅读取前台游戏窗口，Windows 可能显示采集边框。关闭后仍显示玩家名单和对局计时。") }}
+        </label>
+        <label for="overlay-cover">{{ tr("顶部计分栏") }}</label>
+        <label class="check">
+          <input id="overlay-cover" type="checkbox" :disabled="!battle.enabled" :checked="appearance.coverTopHud" @change="run(() => saveSetting(appearance, 'ui.overlay', { coverTopHud: ($event.target as HTMLInputElement).checked }))" />
+          {{ tr("读取到游戏计分栏后，优先用旧版顶部计分栏覆盖。") }}
+        </label>
       </template>
     </div>
     <h3>{{ tr("尺寸与外观") }}</h3>
     <div class="grid">
-      <label for="overlay-width">{{ tr("窗口宽度") }}</label>
-      <div class="row"><input id="overlay-width" type="number" min="280" max="720" :value="appearance.width" @change="changeWidth" /><span class="hint">px</span></div>
+      <template v-if="!appearance.adaptiveLayout">
+        <label for="overlay-width">{{ tr("窗口宽度") }}</label>
+        <div class="row"><input id="overlay-width" type="number" min="280" max="720" :value="appearance.width" @change="changeWidth" /><span class="hint">px</span></div>
+      </template>
       <template v-for="slider in overlaySliders" :key="slider.key">
         <label :for="`overlay-${slider.key}`">{{ slider.label }}</label>
         <div class="row">
@@ -464,19 +518,19 @@ async function exportDiag() {
             @change="run(() => saveSetting(appearance, 'ui.overlay', { [slider.key]: ($event.target as HTMLInputElement).valueAsNumber / 100 }))"
           />
           <span class="num">{{ Math.round(appearance[slider.key] * 100) }}%</span>
-          <span v-if="slider.key === 'fadePosition'" class="hint">{{ tr("从左边缘量起，起点右侧保持背景不透明度") }}</span>
-          <span v-if="slider.key === 'fadeEndOpacity'" class="hint">{{ tr("左边缘保留的背景不透明度比例") }}</span>
+          <span v-if="slider.key === 'fadePosition'" class="hint">{{ appearance.adaptiveLayout ? tr("加载名单向右渐隐，局内和赛后向左渐隐") : tr("从左边缘量起，起点右侧保持背景不透明度") }}</span>
+          <span v-if="!appearance.adaptiveLayout && slider.key === 'fadeEndOpacity'" class="hint">{{ tr("左边缘保留的背景不透明度比例") }}</span>
         </div>
       </template>
     </div>
     <h3>{{ tr("展开与收起") }}</h3>
     <div class="grid">
       <label>{{ tr("自动展开") }}</label>
-      <label class="check"><input type="checkbox" :checked="appearance.autoExpand" @change="run(() => saveSetting(appearance, 'ui.overlay', { autoExpand: ($event.target as HTMLInputElement).checked }))" />{{ tr("随比赛阶段展开与收起") }}</label>
+      <label class="check"><input type="checkbox" :checked="appearance.autoExpand" @change="run(() => saveSetting(appearance, 'ui.overlay', { autoExpand: ($event.target as HTMLInputElement).checked }))" />{{ tr("随比赛阶段展开与收起，关闭后保留手动选择。") }}</label>
       <label for="collapse-before">{{ tr("准备剩余秒数") }}</label>
-      <div class="row"><input id="collapse-before" type="number" min="0" max="180" :disabled="!appearance.autoExpand || appearance.airPredictionEnabled" :value="appearance.collapseBeforeBattleSecs" @change="run(() => saveSetting(appearance, 'ui.overlay', { collapseBeforeBattleSecs: Math.max(0, Math.min(180, Number(($event.target as HTMLInputElement).value))) }))" /><span class="hint">{{ appearance.airPredictionEnabled ? tr("空军预测期间保留展开") : tr("默认 60 秒时收起") }}</span></div>
+      <div class="row"><input id="collapse-before" type="number" min="0" max="180" :disabled="!appearance.autoExpand || (!appearance.adaptiveLayout && appearance.airPredictionEnabled)" :value="appearance.collapseBeforeBattleSecs" @change="run(() => saveSetting(appearance, 'ui.overlay', { collapseBeforeBattleSecs: Math.max(0, Math.min(180, Number(($event.target as HTMLInputElement).value))) }))" /><span class="hint">{{ appearance.airPredictionEnabled ? tr("空军预测期间保留展开") : tr("默认 60 秒时收起") }}</span></div>
       <label for="overlay-postmatch">{{ tr("赛后展示") }}</label>
-      <label class="check"><input id="overlay-postmatch" type="checkbox" :checked="appearance.showPostMatch" @change="run(() => saveSetting(appearance, 'ui.overlay', { showPostMatch: ($event.target as HTMLInputElement).checked }))" />{{ tr("在悬浮窗显示赛后加分，启用自动展开时也展开名单。") }}</label>
+      <label class="check"><input id="overlay-postmatch" type="checkbox" :checked="appearance.showPostMatch" @change="run(() => saveSetting(appearance, 'ui.overlay', { showPostMatch: ($event.target as HTMLInputElement).checked }))" />{{ appearance.adaptiveLayout ? tr("显示赛后摘要，点击可展开详情。") : tr("在悬浮窗显示赛后加分，启用自动展开时也展开名单。") }}</label>
       <label>{{ tr("动效") }}</label>
       <label class="check"><input type="checkbox" :checked="appearance.animations" @change="run(() => saveSetting(appearance, 'ui.overlay', { animations: ($event.target as HTMLInputElement).checked }))" />{{ tr("展开过渡、均分计数与加分动效") }}</label>
     </div>
@@ -678,6 +732,39 @@ input[type="number"]:focus-visible { outline: 2px solid var(--bax-accent); outli
   border-radius: var(--bax-radius-sm);
   cursor: pointer;
 }
+
+.layout-option:has(:focus-visible),
+.stage-control input:focus-visible {
+  outline: 2px solid var(--bax-accent);
+  outline-offset: 2px;
+}
+
+.stage-heading {
+  margin: calc(18px * var(--bax-density)) 0 calc(8px * var(--bax-density));
+}
+
+.stage-heading h3 { margin: 0; }
+.stage-heading button { margin-inline-start: auto; }
+
+.stage-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  padding-block: calc(8px * var(--bax-density));
+  border-top: 1px solid var(--bax-divider);
+}
+
+.stage-caption { flex: 1 1 20em; }
+.stage-caption label { font-weight: 600; }
+.stage-control {
+  flex: 0 1 16em;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 3.5em;
+  align-items: center;
+  text-align: end;
+}
+.stage-control input { min-width: 0; }
 
 .layout-option.chosen {
   border-color: var(--bax-accent);

@@ -140,6 +140,8 @@ pub fn run() {
             commands::set_overlay_locked,
             commands::set_overlay_hotspot,
             commands::fit_overlay,
+            commands::get_overlay_viewport,
+            commands::reset_overlay_docks,
             commands::set_overlay_visible,
             commands::open_main_window,
             commands::open_batrace_player,

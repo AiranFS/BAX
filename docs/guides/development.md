@@ -86,10 +86,13 @@ npm run bindings                  # Rust 一侧改了快照类型之后，重新
 ```powershell
 npx vite                          # 然后打开下面的地址
 # http://localhost:1420/dev/overlay.html           悬浮窗（加 ?locked 看锁定状态，?collapsed 看收起状态）
+# http://localhost:1420/dev/overlay.html?adaptive=custom&stage=loading&controls 分阶段悬浮窗
 # http://localhost:1420/dev/main.html?tab=reminders 主窗口，tab 可为 match、history、replay、players、reminders、settings
 # http://localhost:1420/dev/main.html?tab=history&match=8999927 战后分析（虚构战报）
 # http://localhost:1420/dev/replay.html            回放画面与单位模型，见下
 ```
+
+分阶段预览用 `adaptive=ranked`（完整 5v5 与赛后战报）、`custom`（3v2、旁观者和缺失资料）或 `pve`（单边两人）。`stage` 可选 `waitingRoom`、`loading`、`deployment`、`battle`、`ended`、`exited`。加 `&controls` 可切换模式和阶段、触发提醒、重置位置。直接进入部署时，名单保留 10 秒后再切换；浏览器预览的拖动位置只在本页有效。原生坐标、穿透和重启后的位置记忆用桌面程序配合游戏验收。
 
 `dev/replay.html` 只预览回放渲染器（[回放画面](../reference/replay-visuals.md)），不接 `mockIPC`。地址参数：`?tab=models` 打开单位与射弹图鉴；`?scenario=lineup` 或 `stress` 换场景；`?theme=thermal` 换主题；`?t=42&paused` 停在第 42 秒；`?map=airbase` 读取 `public/replay-maps/airbase/` 里随仓库分发的地形。补充单位模型或建筑模型的流程和要准备的信息见[回放建模指南](replay-modeling.md)。
 

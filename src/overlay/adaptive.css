@@ -1,0 +1,120 @@
+/* Only the adaptive panels use a compact, HUD-relative rhythm. Keep skin tokens
+   and a short fade at the edge away from the anchor; the center stays legible. */
+.panel[data-dock] {
+  --direction: to right;
+  --edge: calc(var(--bax-opacity) - (var(--bax-opacity) - var(--bax-edge-opacity)) * var(--bax-overlay-fade-depth) * .45);
+  display: flex;
+  flex-direction: column;
+  padding: 5px 9px 7px;
+  border-radius: min(4px, var(--bax-radius));
+  background: linear-gradient(var(--direction), rgb(var(--bax-bg-rgb) / var(--edge)),
+    rgb(var(--bax-bg-rgb) / var(--bax-opacity)) calc(var(--bax-fade-position) * .55)) border-box;
+  --fold-step: 10ms;
+  --fold-row: 180ms;
+  font-variant-numeric: tabular-nums;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+}
+.panel[data-dock] > * { flex: none; }
+.panel[data-dock="briefing"] { --direction: to left; }
+.panel[data-dock] header {
+  margin: 0;
+  gap: 7px;
+  padding: 0;
+  color: var(--bax-fg);
+  background: var(--bax-overlay-head-bg);
+  min-height: 22px;
+}
+.panel[data-dock] header::before, .panel[data-dock] header::after, .panel[data-dock] .timer::after { display: none; }
+.panel[data-dock] .phase {
+  color: var(--bax-overlay-value);
+  background: transparent;
+  box-shadow: none;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 0;
+}
+.panel[data-dock] .map, .panel[data-dock] .context, .detail-map {
+  color: var(--bax-soft);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  min-width: 0;
+}
+.panel[data-dock] .context { flex-shrink: 0; }
+.panel[data-dock] .timer { line-height: 1; }
+.panel[data-dock] .timer:empty { display: none; }
+.panel[data-dock] .tools { gap: 1px; margin-left: auto; }
+.panel[data-dock] .tools button { width: 21px; height: 22px; color: var(--bax-soft); }
+.panel[data-dock] .tools .dock-expand,
+.panel[data-dock] .tools .edit[aria-expanded="true"] { color: var(--bax-fg); background: var(--bax-selected-bg); }
+.panel[data-dock] .tools svg { width: 14px; height: 14px; }
+.panel[data-dock] .tools button:focus-visible { outline: 1px solid var(--bax-accent); }
+.panel[data-dock] .tools button:hover { color: var(--bax-accent-text); }
+.panel[data-dock] .roster-reveal { transition-duration: 230ms, 180ms; transition-delay: 0ms; }
+.panel[data-dock] .roster { padding-top: 3px; }
+.panel[data-dock] .row { min-width: 0; }
+.panel[data-dock] .row-body.player { padding: 2px; column-gap: 3px; }
+.panel[data-dock] .team-head { margin: 4px 0 1px; }
+.panel[data-dock] .team-count, .panel[data-dock] .lv, .panel[data-dock] .wr { color: var(--bax-soft); }
+.panel[data-dock] .identity a { text-decoration: none; }
+.panel[data-dock] .identity a:is(:hover, :focus-visible) { text-decoration: underline; }
+.panel[data-dock] .row.self .nickname { color: var(--bax-accent-text); font-weight: 650; }
+.panel[data-dock] .inline-toolbar { margin: 0; }
+.panel[data-dock].paired .roster {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 14px;
+  position: relative;
+}
+.panel[data-dock].paired .roster:not(.editing) .row.head:not(.waiting) { display: none; }
+.panel[data-dock].paired .roster:not(.editing) .stats-in {
+  grid-template-columns: auto 3.8ch 4.5ch;
+  column-gap: 4px;
+  align-items: baseline;
+}
+.panel[data-dock].paired .lv { display: none; }
+.panel[data-dock].paired .row-body.player { font-size: 12px; line-height: 17px; }
+.panel[data-dock].paired .row-body.player .elo { font-size: 13px; }
+.panel[data-dock].paired .row-detail { max-width: 32%; }
+.panel[data-dock].paired .team-head { gap: 4px; }
+.panel[data-dock].paired .editing .team-avg { display: none; }
+.panel[data-dock] > .next {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--bax-soft);
+  font-size: 12px;
+}
+.panel[data-dock] .reminder-label { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.panel[data-dock] .next .num { margin-left: auto; color: var(--bax-warn); font-weight: 650; }
+.panel[data-dock] .alert { overflow-wrap: anywhere; margin-top: 4px; }
+.panel[data-dock] .alert-icon { display: none; }
+.panel[data-dock] .alert-dial { display: inline-block; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.panel[data-dock="battle"] header { gap: 5px; }
+.panel[data-dock="battle"] .phase { font-size: 11px; color: var(--bax-soft); }
+.panel[data-dock="battle"] .context { flex: 1; order: 1; }
+.panel[data-dock="battle"] .timer { font-size: 17px; font-weight: 700; }
+.panel[data-dock="battle"] .tools { order: 2; }
+.panel[data-dock="battle"] .timer.countdown { color: var(--bax-warn); }
+.panel[data-dock="battle"] .detail-map { margin-top: 5px; }
+.panel[data-dock="result"] .roster-reveal { order: -1; }
+.panel[data-dock="result"]:not(.folded) header { border-top: 1px solid var(--bax-border); margin-top: 6px; padding-top: 3px; }
+.panel[data-dock="result"] .phase.verdict { font-size: 16px; }
+.panel[data-dock="result"] .phase.gain { color: var(--bax-good); }
+.panel[data-dock="result"] .phase.loss { color: var(--bax-bad); }
+.panel[data-dock="result"] .match-meta { margin: 2px 0; display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+.panel[data-dock="result"] .match-context { margin: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; color: var(--bax-soft); }
+.panel[data-dock="result"] .result-summary { margin: 0; padding: 0; white-space: nowrap; flex: none; font-size: 12px; }
+.panel[data-dock="result"] .result-total { color: var(--bax-soft); }
+.result-stats {
+  display: flex;
+  justify-content: space-between;
+  border-top: 1px solid var(--bax-border);
+  margin-top: 2px;
+  padding-top: 4px;
+  color: var(--bax-soft);
+  font-size: 11px;
+}
+.result-stats b { color: var(--bax-overlay-value); margin-left: 3px; font-size: 13px; }

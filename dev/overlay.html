@@ -57,6 +57,9 @@
       <a data-scene="waiting">待分队</a><a data-scene="opening">开局</a><a data-scene="later">首波后</a>
     </nav>
     <div id="controls" hidden aria-label="预览阶段控制">
+      <select id="mode" aria-label="对局模式" hidden>
+        <option value="ranked">排位</option><option value="custom">自定义</option><option value="pve">单边 PvE</option>
+      </select>
       <button data-stage="waitingRoom">模拟选图选卡</button>
       <button data-stage="loading">模拟加载</button>
       <button data-stage="deployment">模拟部署</button>
@@ -70,8 +73,9 @@
       <button id="reset-pos">悬浮窗复位</button>
     </div>
     <script type="module">
+      import { previewDock } from "/src/dev/fixture.ts";
       import { emit } from "@tauri-apps/api/event";
-      import { installMock, previewBattleSequence, previewOverlayStage, previewRosterSequence } from "/src/dev/mock.ts";
+      import { installMock, previewBattleSequence, previewOverlayStage, previewReminder, previewRosterSequence } from "/src/dev/mock.ts";
       const params = new URLSearchParams(location.search);
       if (["waiting", "opening", "later"].includes(params.get("lineupScene"))) {
         document.documentElement.classList.add("lineup-preview");
@@ -82,22 +86,6 @@
           a.href = "?" + q;
           if (a.dataset.scene === params.get("lineupScene")) a.setAttribute("aria-current", "page");
         }
-      }
-      installMock({ locked: params.has("locked"), collapsed: params.has("collapsed"), playerPreview: params.has("player") });
-      await import("/src/overlay/main.ts");
-      const player = Number(params.get("player"));
-      if (player > 0 && Number.isSafeInteger(player)) {
-        const app = document.querySelector("#app");
-        const observer = new MutationObserver(focusPlayer);
-        function focusPlayer() {
-          const link = app.querySelector(`a[href="https://dash.batrace.top/player/${player}"]`);
-          if (link && !link.closest("[inert]")) {
-            observer.disconnect();
-            link.focus();
-          }
-        }
-        observer.observe(app, { subtree: true, childList: true, attributes: true, attributeFilter: ["inert"] });
-        focusPlayer();
       }
       let coverOn = params.has("cover");
       const appEl = document.querySelector("#app");
@@ -120,6 +108,50 @@
       }
       centerTopIfAuto();
       window.addEventListener("resize", () => applyPos(posX, posY));
+      const offsets = new Map();
+      let activeDock = null;
+      let origin = null;
+      let inset = 0;
+      function fitOverlay({ width, height, tooltipTop, dock }) {
+        const stage = dock?.stage;
+        if (tooltipTop != null && stage === activeDock) {
+          applyPos(posX, posY + inset - tooltipTop);
+          inset = tooltipTop;
+          return;
+        }
+        inset = tooltipTop ?? 0;
+        activeDock = stage;
+        if (dock) {
+          const { width: w, height: h } = dock.viewport;
+          origin = previewDock(stage, w / devicePixelRatio, h / devicePixelRatio, width, height);
+        } else {
+          origin = { x: 16, y: 16 };
+        }
+        const delta = offsets.get(stage) ?? { x: 0, y: 0 };
+        applyPos(origin.x + delta.x, origin.y + delta.y - inset);
+      }
+      function resetDocks() {
+        offsets.clear();
+        userDragged = false;
+        if (origin) applyPos(origin.x, origin.y - inset);
+        else centerTopIfAuto();
+      }
+      installMock({ fitOverlay, resetDocks, locked: params.has("locked"), collapsed: params.has("collapsed"), playerPreview: params.has("player") });
+      await import("/src/overlay/main.ts");
+      const player = Number(params.get("player"));
+      if (player > 0 && Number.isSafeInteger(player)) {
+        const app = document.querySelector("#app");
+        const observer = new MutationObserver(focusPlayer);
+        function focusPlayer() {
+          const link = app.querySelector(`a[href="https://dash.batrace.top/player/${player}"]`);
+          if (link && !link.closest("[inert]")) {
+            observer.disconnect();
+            link.focus();
+          }
+        }
+        observer.observe(app, { subtree: true, childList: true, attributes: true, attributeFilter: ["inert"] });
+        focusPlayer();
+      }
       let dragState = null;
       appEl.addEventListener("pointerdown", (e) => {
         if (e.button !== 0) return;
@@ -134,6 +166,7 @@
         if (!dragState || e.pointerId !== dragState.id) return;
         userDragged = true;
         applyPos(dragState.baseX + (e.clientX - dragState.startX), dragState.baseY + (e.clientY - dragState.startY));
+        if (origin) offsets.set(activeDock, { x: posX - origin.x, y: posY + inset - origin.y });
       });
       function endDrag(e) {
         if (!dragState || e.pointerId !== dragState.id) return;
@@ -145,8 +178,25 @@
       window.addEventListener("pointercancel", endDrag);
       if (params.has("controls")) {
         document.querySelector("#controls").hidden = false;
+        if (params.has("adaptive")) {
+          const mode = document.querySelector("#mode");
+          mode.hidden = false;
+          mode.value = params.get("adaptive");
+          mode.onchange = () => {
+            params.set("adaptive", mode.value);
+            location.search = params.toString();
+          };
+          document.querySelector("#alert-demo").textContent = "触发计时提醒";
+          for (const id of ["sequence", "battle", "toggle-cover"]) document.getElementById(id).hidden = true;
+        }
         document.querySelectorAll("[data-stage]").forEach(button => {
-          button.addEventListener("click", () => previewOverlayStage(button.dataset.stage));
+          button.addEventListener("click", () => {
+            if (params.has("adaptive")) {
+              params.set("stage", button.dataset.stage);
+              history.replaceState(null, "", "?" + params);
+            }
+            previewOverlayStage(button.dataset.stage);
+          });
         });
         document.querySelector("#sequence").addEventListener("click", () => previewRosterSequence());
         document.querySelector("#battle").addEventListener("click", () => previewBattleSequence());
@@ -155,11 +205,9 @@
           void emit("bax://overlay-cover", coverOn ? { active: true, width: 622, height: 115 } : { active: false, width: 0, height: 0 });
           window.requestAnimationFrame(centerTopIfAuto);
         });
-        document.querySelector("#reset-pos").addEventListener("click", () => {
-          userDragged = false;
-          centerTopIfAuto();
-        });
+        document.querySelector("#reset-pos").addEventListener("click", resetDocks);
         document.querySelector("#alert-demo").addEventListener("click", () => {
+          if (params.has("adaptive")) return previewReminder();
           void emit("bax://battle", {
             phase: 1, phaseRemaining: 58, remaining: 1858,
             own: { conquest: 185, destroyed: 5900, zones: 4, conquestStars: 0, conquestChange: null, conquestStarsAtEnd: 0, killStars: 0 },
