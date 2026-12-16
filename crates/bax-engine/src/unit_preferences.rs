@@ -12,7 +12,7 @@ pub struct UnitPreference {
     pub games: u32,
 }
 
-const CLASSES: [UnitClass; 8] = [
+pub(super) const CLASSES: [UnitClass; 8] = [
     UnitClass::Recon,
     UnitClass::Infantry,
     UnitClass::Ifv,

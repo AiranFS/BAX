@@ -6,7 +6,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use bax_core::{MatchId, PlayerId, ReminderRule};
-use bax_engine::diag::{self, ExportOptions};
+use bax_engine::diag::{Activity, ExportOptions};
+use bax_engine::{CareerSummary, MatchJournal, StudyFilter, StudyPage, StudyRow};
 use bax_engine::{
     CommandError, HistoryRow, ImportSummary, MatchReportView, PlayerDetail, PlayerHit, Snapshot,
 };
@@ -450,8 +451,7 @@ pub async fn player_detail(
     id: u64,
 ) -> Result<Option<PlayerDetail>, String> {
     state
-        .engine
-        .player_detail(PlayerId(id))
+        .measure(Activity::Profile, state.engine.player_detail(PlayerId(id)))
         .await
         .map_err(rejected("player_detail"))
 }
@@ -560,6 +560,72 @@ pub async fn refresh_player(state: State<'_, AppState>, id: u64) -> CommandResul
         .map_err(rejected("refresh_player"))
 }
 
+#[tauri::command]
+pub async fn study_page(
+    state: State<'_, AppState>,
+    filter: StudyFilter,
+    limit: Option<u32>,
+    offset: Option<u32>,
+) -> Result<StudyPage, String> {
+    state
+        .measure(
+            Activity::History,
+            state
+                .engine
+                .study_page(filter, limit.unwrap_or(100), offset.unwrap_or(0)),
+        )
+        .await
+        .map_err(rejected("study_page"))
+}
+
+#[tauri::command]
+pub async fn study_export(
+    state: State<'_, AppState>,
+    filter: StudyFilter,
+) -> Result<Vec<StudyRow>, String> {
+    state
+        .engine
+        .study_export(filter)
+        .await
+        .map_err(rejected("study_export"))
+}
+
+#[tauri::command]
+pub async fn career_summary(
+    state: State<'_, AppState>,
+    filter: StudyFilter,
+) -> Result<CareerSummary, String> {
+    state
+        .measure(Activity::Career, state.engine.career_summary(filter))
+        .await
+        .map_err(rejected("career_summary"))
+}
+
+#[tauri::command]
+pub async fn match_journal(
+    state: State<'_, AppState>,
+    id: MatchId,
+) -> Result<MatchJournal, String> {
+    state
+        .engine
+        .match_journal(id)
+        .await
+        .map_err(rejected("match_journal"))
+}
+
+#[tauri::command]
+pub async fn save_match_journal(
+    state: State<'_, AppState>,
+    id: MatchId,
+    journal: MatchJournal,
+) -> Result<MatchJournal, String> {
+    state
+        .engine
+        .save_match_journal(id, journal)
+        .await
+        .map_err(rejected("save_match_journal"))
+}
+
 /// 比赛记录，新的在前。
 #[tauri::command]
 pub async fn match_history(
@@ -597,8 +663,7 @@ pub async fn match_report(
     id: u64,
 ) -> Result<Option<MatchReportView>, String> {
     state
-        .engine
-        .match_report(MatchId(id))
+        .measure(Activity::Report, state.engine.match_report(MatchId(id)))
         .await
         .map_err(rejected("match_report"))
 }
@@ -733,6 +798,24 @@ pub async fn reveal_file_location(path: PathBuf) -> CommandResult {
     reveal_in_explorer(&path, true).map_err(|e| format!("无法打开资源管理器：{e}"))
 }
 
+#[tauri::command]
+pub async fn data_health(state: State<'_, AppState>) -> Result<bax_engine::DataHealth, String> {
+    state
+        .engine
+        .data_health()
+        .await
+        .map_err(rejected("data_health"))
+}
+
+#[tauri::command]
+pub async fn retry_missing_reports(state: State<'_, AppState>) -> Result<u32, String> {
+    state
+        .engine
+        .retry_missing_reports()
+        .await
+        .map_err(rejected("retry_missing_reports"))
+}
+
 /// 立即去取一场比赛的战报。
 #[tauri::command]
 pub async fn fetch_report(state: State<'_, AppState>, id: u64) -> CommandResult {
@@ -855,13 +938,13 @@ pub fn open_diag_dir(state: State<'_, AppState>) -> CommandResult {
 /// 导出最近两次运行的诊断包，在资源管理器里选中它，返回文件路径。
 #[tauri::command]
 pub async fn export_diag(state: State<'_, AppState>) -> Result<String, String> {
-    let Some(dir) = state.diag.dir().map(PathBuf::from) else {
+    let diag = state.diag.clone();
+    if diag.dir().is_none() {
         return Err("没有写诊断日志".to_owned());
-    };
+    }
     tracing::info!("导出诊断包");
-    state.diag.flush();
     let exported =
-        tauri::async_runtime::spawn_blocking(move || diag::export(&dir, &ExportOptions::default()))
+        tauri::async_runtime::spawn_blocking(move || diag.export(&ExportOptions::default()))
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| format!("导出失败：{e}"))?;

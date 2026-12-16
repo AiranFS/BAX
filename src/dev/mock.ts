@@ -4,6 +4,9 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import type { JsonValue } from "../shared/bindings/serde_json/JsonValue";
 
+import { createStudyDemo } from "./study";
+import type { StudyFilter } from "../shared/bindings/StudyFilter";
+import type { MatchJournal } from "../shared/bindings/MatchJournal";
 import type { PlayerFight } from "../shared/bindings/PlayerFight";
 import type { MatchReplay } from "../shared/bindings/MatchReplay";
 import type { StrengthRating } from "../shared/bindings/StrengthRating";
@@ -348,6 +351,14 @@ export function installMock(options: {
     fixtureSnapshot.archive = { pending: 0, lastArchived: null, seq: 0, recentReports: [], reportSeq: 0, contextSeq: 0, resetSeq: 0, playerRevisions: {} };
     fixtureSnapshot.alert = null;
   }
+  // 让个人战绩和下钻战报共用分散在不同本地日期的虚构样本。
+  if (params.get("tab") === "career") {
+    for (const [i, match] of fixtureMatches.entries()) {
+      const at = new Date(match.at);
+      match.at = at.setDate(at.getDate() - Math.max(0, i - 4));
+    }
+  }
+  const study = createStudyDemo(params, id => replayFiles.has(id) || params.has("localReplay") && !!fixtureReport(id));
   const previewLogDir = fixtureSnapshot.log.dir;
   if (params.has("missingLog")) {
     fixtureSnapshot.current = null;
@@ -547,6 +558,22 @@ export function installMock(options: {
       }
       case "reserve_reminder_id":
         return ++lastReminderId;
+      case "data_health": {
+        const count = (state: (typeof fixtureMatches)[number]["report"]["state"]) => fixtureMatches.filter(m => m.report.state === state).length;
+        return {
+          archive: {
+            logMatches: fixtureHistory.length, players: fixtureHits("").length, reports: count("ready"),
+            missing: count("pending") + count("gaveUp"), cancelled: count("cancelled"),
+            pending: count("pending"), retryable: count("gaveUp"), retryLimit: 10,
+          },
+          cacheBytes: 0, replayBytes: 4362076,
+        };
+      }
+      case "retry_missing_reports": {
+        const missed = fixtureHistory.filter(m => m.report.state === "gaveUp").slice(0, 10);
+        for (const row of missed) row.report = { state: "pending", attempts: 0, nextAt: Date.now() };
+        return missed.length;
+      }
       case "api_request_counts":
         return { stb: 128, batrace: 36, total: 164 };
       case "check_data_sources":
@@ -789,6 +816,17 @@ export function installMock(options: {
         return { ...detail, firstSeenAt: null, lastSeenAt: null, logName: null,
           fetchedAt: at ?? null, profile: at == null ? null : detail.profile };
       }
+      case "career_summary": return study.career((args as { filter: Partial<StudyFilter> }).filter);
+      case "study_export": return study.page((args as { filter: Partial<StudyFilter> }).filter, Number.MAX_SAFE_INTEGER).rows;
+      case "study_page": {
+        const { filter, limit, offset } = args as { filter: Partial<StudyFilter>; limit: number; offset: number };
+        return study.page(filter, limit, offset);
+      }
+      case "match_journal": return study.read((args as { id: number }).id);
+      case "save_match_journal": {
+        const { id, journal } = args as { id: number; journal: MatchJournal };
+        return study.save(id, journal);
+      }
       case "match_history": {
         const { query = "", player, limit = 100, offset = 0 } = args as { query?: string; player?: number; limit?: number; offset?: number };
         const q = query.trim().toLowerCase();
@@ -849,6 +887,11 @@ export function installMock(options: {
         return null;
       case "match_report": {
         const report = fixtureReport(Number((args as { id?: number } | undefined)?.id));
+        if (report && !fixtureHistory.some(r => r.matchId === report.matchId)) {
+          report.selfId = null;
+          report.selfTeam = null;
+          report.map = null;
+        }
         if (report && reportMode !== "ranked") {
           report.mode = reportMode;
           if (reportMode === "pve") {

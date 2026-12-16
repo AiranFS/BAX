@@ -5,7 +5,7 @@ import { loadTs } from './load-ts.mjs';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import ts from 'typescript';
-import { compileScript, parse } from '@vue/compiler-sfc';
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import { createRenderer, h, nextTick, ref, shallowRef } from 'vue';
 
 const require = createRequire(import.meta.url);
@@ -19,11 +19,17 @@ const renderer = createRenderer({
 const flush = async () => { await nextTick(); await Promise.resolve(); await nextTick(); };
 function component(file, engine, extra = {}) {
   if (file === 'HistoryPanel') engine = { archivedReplay: shallowRef(null), ...engine };
+  if (file === 'study/StudyExport') {
+    engine = { useSnapshot: () => shallowRef(snapshotData()), ...engine };
+    extra = { '../../shared/settings': { useRadarBaselines: () => shallowRef({}) },
+      '../../shared/skins': loadTs('../src/shared/skins.ts'), ...extra };
+  }
   const source = readFileSync(new URL(`../src/main/${file}.vue`, import.meta.url), 'utf8');
   const script = compileScript(parse(source).descriptor, { id: file }).content;
   const compiled = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const exports = {};
-  const modules = { '../i18n/vue': i18n, '../shared/report-refresh': reportRefresh, '../shared/player-archive': loadTs('../src/shared/player-archive.ts'), ...extra };
+  const modules = { './review': loadTs('../src/main/review.ts'), './study/filters': loadTs('../src/main/study/filters.ts'),
+    './study/journal': loadTs('../src/main/study/journal.ts'), '../i18n/vue': i18n, '../shared/report-refresh': reportRefresh, '../shared/player-archive': loadTs('../src/shared/player-archive.ts'), ...extra };
   const composable = { ReportView: 'useMatchReplay', HistoryPanel: 'useHistoryReplayStatus', PlayerDetailView: 'player-fight-sync', PlayerFightArchive: 'player-fight-sync' }[file];
   if (composable) {
     const replay = {};
@@ -159,6 +165,40 @@ test('opening a player refreshes missing or day-old data once and keeps manual r
   } finally { app.unmount(); }
 });
 
+test('co-player search covers the whole roster by name or ID and resets on player changes', async () => {
+  const player = ref(101);
+  const peers = Array.from({ length: 5003 }, (_, i) => ({ id: 9000 - i, name: i === 5002 ? 'Alpha星' : null, games: 3 }));
+  let count = peers.length;
+  const panel = component('PlayerDetailView', {
+    useSnapshot: () => shallowRef(snapshotData()),
+    commands: { playerDetail: async () => ({ profile: {}, fetchedAt: Date.now(), coPlayers: peers.slice(0, count) }) },
+  }, { '../shared/useNow': { useNow: () => ref(0) } });
+  const app = renderer.createApp({ render: () => h(panel, { id: player.value }) });
+  app.mount({});
+  try {
+    await flush();
+    const state = app._instance.subTree.component.setupState;
+    assert.equal(state.filteredCoPlayers.length, 5003);
+    assert.ok(state.visibleCoPlayers.length < 100);
+    state.coPlayerQuery = ' ALpha星 ';
+    await flush();
+    assert.equal(state.visibleCoPlayers.length, 1);
+    assert.equal(state.visibleCoPlayers[0].id, 3998);
+    state.coPlayerQuery = '3998';
+    assert.equal(state.filteredCoPlayers[0].id, 3998);
+    count = 105;
+    await state.load();
+    await flush();
+    assert.equal(state.filteredCoPlayers.length, 0);
+    state.coPlayerQuery = '8999';
+    assert.equal(state.filteredCoPlayers[0].id, 8999);
+    player.value = 102;
+    await flush();
+    assert.equal(state.coPlayerQuery, '');
+    assert.equal(state.visibleCoPlayers[0].id, peers[0].id);
+  } finally { app.unmount(); }
+});
+
 test('profile reloads coalesce and ignore reports for other players and pending-only updates', async () => {
   const snapshot = shallowRef(snapshotData());
   let loads = 0;
@@ -227,12 +267,24 @@ test('recent reports retry independently while the archive is visible and respec
   } finally { app.unmount(); }
 });
 
+function historyNavigation(query = '', selectedMatch = ref(null)) {
+  const directMatch = ref(false);
+  return {
+    selectedMatch, selectMatch(id, direct) { selectedMatch.value = id; directMatch.value = direct; },
+    historyFilter: shallowRef({ query }), historyPlayer: ref(null), historyQuery: ref(query),
+    historyLimit: ref(100), historyPageSize: 100, historyExpanded: ref(false), historyScroll: ref(0), directMatch,
+  };
+}
+function studyPage(rows, total = rows.length) {
+  return { rows, total, totals: { total }, filter: {}, facets: {} };
+}
+
 test('history opens missing numeric IDs explicitly and keeps text and known matches local', async () => {
   for (const [term, local, expected] of [['Cypress',[],[]], ['0',[],[]], ['9007199254740992',[],[]], ['51',[{matchId:51,report:{state:'ready'}}],[]], [' 52 ',[],[52]]]) {
     const selectedMatch = ref(null), calls = [];
     const history = component('HistoryPanel', {useSnapshot:()=>shallowRef(snapshotData()),errorText:String,commands:{
-      matchHistory:async()=>local, lookupMatchReport:async id=>{calls.push(id);}
-    }},{'./navigation':{selectedMatch,selectMatch:id=>selectedMatch.value=id,historyPlayer:ref(null),historyQuery:ref(term),historyLimit:ref(100),historyPageSize:100}});
+      studyPage:async()=>studyPage(local), lookupMatchReport:async id=>{calls.push(id);}
+    }},{'./navigation':historyNavigation(term, selectedMatch)});
     const app=renderer.createApp(history); app.mount({});
     try {
       await flush(); const state=app._instance.setupState;
@@ -242,12 +294,182 @@ test('history opens missing numeric IDs explicitly and keeps text and known matc
   }
 });
 
+test('history changes invalidate delayed lookup and paging, even when a previous result resolves last', async () => {
+  const nav = historyNavigation('124');
+  const snapshot = shallowRef(snapshotData());
+  let open, older;
+  const history = component('HistoryPanel', { useSnapshot: () => snapshot, errorText: String, commands: {
+    studyPage: async filter => {
+      if (filter.query === '124') return studyPage([]);
+      if (filter.mode === 'ranked') await new Promise(r => { older = r; });
+      return studyPage([{ matchId: filter.mode === 'ranked' ? 11 : 22, report: { state: 'ready' } }], 321);
+    },
+    lookupMatchReport: () => new Promise(r => { open = r; }),
+  } }, { './navigation': nav });
+  const app = renderer.createApp(history); app.mount({});
+  try {
+    await flush();
+    const state = app._instance.setupState;
+    const pending = state.lookup();
+    nav.historyFilter.value = { mode: 'ranked' };
+    await nextTick();
+    const first = state.load();
+    nav.historyFilter.value = { mode: 'custom' };
+    await nextTick();
+    await state.load();
+    older(); open(); await first; await pending;
+    assert.equal(state.selectedRow.matchId, 22);
+    assert.equal(state.rows.length, 1);
+    assert.equal(state.page.totals.total, 321);
+    assert.equal(state.exhausted, false);
+  } finally { app.unmount(); }
+});
+
+// Compile the actual parent templates. Only mount the requested export child: the
+// history list directives and career charts need a real browser and are unrelated here.
+for (const [parent, target] of [['HistoryPanel', 'scope'], ['CareerPanel', 'scope'], ['CareerPanel', 'career']]) {
+  test(parent + ' keeps the open ' + target + ' export on a 1 → 0 → 1 refresh', async () => {
+    const source = readFileSync(new URL('../src/main/' + parent + '.vue', import.meta.url), 'utf8');
+    const { descriptor } = parse(source);
+    const { bindings } = compileScript(descriptor, { id: parent });
+    const { code } = compileTemplate({ id: parent, filename: parent + '.vue', source: descriptor.template.content,
+      compilerOptions: { bindingMetadata: bindings } });
+    const exports = {};
+    vm.runInNewContext(ts.transpileModule(code, { compilerOptions: {
+      module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
+    } }).outputText, { exports, require: () => vue });
+    const child = component('study/StudyExport', { commands: {} }, { '../../i18n/vue': i18n });
+    const total = ref(1), filter = { personal: true, accountId: 777 };
+    const getExport = node => {
+      if (node?.type === child && node.props[target]) return node;
+      if (Array.isArray(node?.children)) {
+        for (const item of node.children) {
+          const found = getExport(item);
+          if (found) return found;
+        }
+      }
+    };
+    const app = renderer.createApp({ render() {
+      const totals = { total: total.value };
+      const fields = { tr: i18n.tr, StudyExport: child, page: { filter, ...totals, totals },
+        summary: { filter, totals }, totals, view: { accountId: 777 }, accounts: [], periods: [],
+        criteria: [], rows: [], historyFilter: filter, StudyFilters: {}, HistoryLogToolbar: {} };
+      return getExport(exports.render(fields, [], {}, fields)) ?? null;
+    } });
+    app.mount({});
+    try {
+      const state = app._instance.subTree.component.setupState;
+      state.dialog = { open: true, close() { this.open = false; } };
+      total.value = 0; await flush();
+      assert.equal(state.dialog.open, true, 'same filter must not dismiss the dialog');
+      assert.equal(state.total, 0);
+      total.value = 1; await flush();
+      assert.equal(state.total, 1);
+      assert.equal(state.dialog.open, true);
+    } finally { app.unmount(); }
+  });
+}
+
+test('unchanged background refreshes preserve the export dialog and in-flight save; new scopes invalidate it', async () => {
+  const scope = shallowRef({ filter: { personal: true, accountId: 777, mode: 'ranked' }, total: 1 });
+  const disabled = ref(false);
+  const pending = [], saved = [];
+  const exporter = component('study/StudyExport', { commands: {
+    studyExport: () => new Promise(resolve => pending.push(resolve)),
+  } }, {
+    '../../i18n': loadTs('../src/i18n/index.ts'), '../../i18n/vue': i18n, './export': loadTs('../src/main/study/export.ts'),
+    './save': { saveLocal: async (kind, text) => { saved.push({ kind, text }); return 'saved'; } },
+  });
+  const app = renderer.createApp({ render: () => h(exporter, { scope: scope.value, disabled: disabled.value }) });
+  app.mount({});
+  const row = loadTs('../src/dev/study.ts').createStudyDemo(new URLSearchParams(), () => false)
+    .page({ matchId: 8999557 }).rows[0];
+  try {
+    const state = app._instance.subTree.component.setupState;
+    state.dialog = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
+    await state.show();
+    const first = state.save();
+    disabled.value = true; await flush();
+    scope.value = structuredClone(scope.value);
+    disabled.value = false; await flush();
+    assert.equal(state.dialog.open, true);
+    pending.shift()([{ ...row, selfId: 777 }]); await first;
+    assert.equal(state.result, 'saved');
+    assert.equal(saved.length, 1);
+    const outdated = state.save();
+    scope.value = { ...scope.value, total: 0 }; await flush();
+    assert.equal(state.dialog.open, true);
+    pending.shift()([{ ...row, selfId: 777 }]); await outdated;
+    assert.equal(saved.length, 1, 'do not download an obsolete CSV after the last match disappears');
+    scope.value = { ...scope.value, total: 1 }; await flush();
+    const stale = state.save();
+    scope.value = { ...scope.value, filter: { ...scope.value.filter, accountId: 888 } }; await flush();
+    assert.equal(state.dialog.open, false);
+    pending.shift()([{ ...row, selfId: 777 }]); await stale;
+    assert.equal(saved.length, 1);
+    await state.show();
+    scope.value = { ...scope.value, filter: { ...scope.value.filter, map: 'Lake' } }; await flush();
+    assert.equal(state.dialog.open, false);
+  } finally { app.unmount(); }
+});
+
+test('default account changes clear export scope and old perspective before replacement rows arrive', async () => {
+  const nav = historyNavigation();
+  nav.historyFilter.value = { personal: true };
+  const snapshot = shallowRef({ ...snapshotData(), selfId: 17 });
+  let finish;
+  const history = component('HistoryPanel', { useSnapshot: () => snapshot, commands: {
+    studyPage: async () => {
+      const selfId = snapshot.value.selfId;
+      if (selfId === 18) await new Promise(resolve => { finish = resolve; });
+      return { ...studyPage([{ matchId: 55, selfId, report: { state: 'ready' } }]),
+        filter: { personal: true, accountId: selfId } };
+    },
+  } }, { './navigation': nav });
+  const app = renderer.createApp(history); app.mount({});
+  try {
+    await flush();
+    const state = app._instance.setupState;
+    assert.equal(state.reportRow.selfId, 17);
+    snapshot.value = { ...snapshot.value, selfId: 18 };
+    await flush();
+    assert.equal(state.page, null);
+    assert.equal(state.reportRow, null);
+    finish(); await flush();
+    assert.equal(state.reportRow.selfId, 18);
+  } finally { app.unmount(); }
+});
+
+test('history back restores the previous page count, including after a shorter filter', async () => {
+  const nav = historyNavigation();
+  const rows = Array.from({length: 207}, (_, i) => ({ matchId: i + 1, report: { state: 'ready' } }));
+  const history = component('HistoryPanel', { useSnapshot: () => shallowRef(snapshotData()), errorText: String, commands: {
+    studyPage: async (filter, limit, offset) => studyPage(rows.slice(offset, offset + limit), rows.length),
+  } }, { './navigation': nav });
+  const app = renderer.createApp(history); app.mount({});
+  try {
+    const state = app._instance.setupState;
+    await flush();
+    nav.historyLimit.value = 200;
+    nav.historyFilter.value = { outcome: 'draw' };
+    nav.selectedMatch.value = 143;
+    await nextTick(); await state.load();
+    assert.equal(state.selectedRow.matchId, 143);
+    assert.equal(state.rows.length, 200);
+    nav.selectedMatch.value = 4;
+    nav.historyLimit.value = 100;
+    await flush();
+    assert.equal(state.rows.length, 100);
+    assert.equal(state.selectedRow.matchId, 4);
+  } finally { app.unmount(); }
+});
+
 test('saving timeline height or receiving a profile snapshot does not reload match history', async () => {
   const snapshot = shallowRef(snapshotData());
   let loads = 0;
   const history = component('HistoryPanel', { useSnapshot: () => snapshot, commands: {
-    matchHistory: async () => { loads++; return [{ matchId: 123, report: { state: 'ready' } }]; },
-  } }, { './navigation': { selectedMatch: ref(null), historyPlayer: ref(null), historyQuery: ref(''), historyLimit: ref(100), historyPageSize: 100 } });
+    studyPage: async () => { loads++; return studyPage([{ matchId: 123, report: { state: 'ready' } }]); },
+  } }, { './navigation': historyNavigation() });
   const app = renderer.createApp(history);
   app.mount({});
   try {
@@ -264,6 +486,188 @@ test('saving timeline height or receiving a profile snapshot does not reload mat
     snapshot.value = { ...snapshot.value, current: { matchId: 456, phase: 'ended' } };
     await flush();
     assert.equal(loads, 3);
+  } finally { app.unmount(); }
+});
+
+test('study row or explicit player determines the report and observer even with stale report team and map', async () => {
+  const calls = [], perspective = ref(undefined);
+  const row = { matchId: 771, selfId: 313, selfTeam: 'bravo', map: 'Lake', report: { state: 'ready' } };
+  const report = component('ReportView', { useSnapshot: () => shallowRef({ ...snapshotData(), selfId: 994 }),
+    archivedReplay: shallowRef(null), errorText: String, commands: {
+      matchReport: async () => ({ selfId: 914, selfTeam: 'alpha', map: 'Other', analysis: { winner: 'bravo',
+        players: [{ id: 313, team: 'bravo', units: [] }, { id: 321, team: 'alpha', units: [] }] } }),
+      matchDestructions: async () => null, hasMatchReplay: async () => false,
+    } }, { './navigation': { openReplay: target => calls.push(target) },
+      './report-chart': { useReportPalette: () => ({ palette: ref({}), customEnabled: ref(false) }) },
+      '../shared/usePlayerValues': { usePlayerValues: () => ref({}) },
+      '../shared/usePlayerRatings': { usePlayerRatings: () => ref({}) } });
+  const app = renderer.createApp({ render: () => h(report, { id: 771, row, perspectiveId: perspective.value }) });
+  app.mount({});
+  try {
+    await flush();
+    const state = app._instance.subTree.component.setupState;
+    assert.equal(state.result, '胜');
+    state.reviewEvent(44);
+    assert.equal(calls.length, 0, 'missing replay does not navigate');
+    state.playReplay();
+    perspective.value = 321;
+    await flush();
+    assert.equal(state.result, '负');
+    state.playReplay();
+    assert.deepEqual(calls.map(t => [t.id, t.selfId, t.observer, t.team, t.map]),
+      [[771, 313, 313, 'bravo', 'Lake'], [771, 313, 321, 'alpha', 'Lake']]);
+    state.replayAvailable = true;
+    state.reviewEvent(null);
+    state.reviewEvent(27);
+    state.playReplay(27);
+    assert.deepEqual(calls.map(t => [t.observer, t.atSeconds]),
+      [[313, undefined], [321, undefined], [321, 17], [321, 27]]);
+  } finally { app.unmount(); }
+});
+
+test('bookmark conflict keeps the captured draft, merges on explicit retry and exports only saved notes', async () => {
+  const files = [];
+  let journal = { revision: 1, favorite: false, note: 'first', queue: 'unknown', tags: [], bookmarks: [] };
+  const panel = component('ReplayNotes', { commands: {
+    matchJournal: async () => journal,
+    saveMatchJournal: async (_, patch) => {
+      if (patch.revision !== journal.revision) throw Error('比赛笔记已更新，请重新读取后再保存');
+      return journal = { ...patch, revision: 3 };
+    },
+  } }, { './study/save': { saveLocal: async (...args) => { files.push(args); return 'saved'; } } });
+  const app = renderer.createApp(panel, { id: 729, available: true, capture: () => 27 });
+  app.mount({});
+  try {
+    await flush();
+    const state = app._instance.setupState;
+    state.mark();
+    state.draft.note = 'my bookmark';
+    journal = { ...journal, revision: 2, note: 'latest', bookmarks: [{ atSeconds: 10, note: 'earlier' }] };
+    await state.save();
+    assert.equal(state.editor.conflict, true);
+    assert.equal(state.draft.note, 'my bookmark');
+    await state.editor.refresh();
+    await state.save();
+    assert.equal(journal.note, 'latest');
+    assert.deepEqual(Array.from(journal.bookmarks, b => [b.atSeconds, b.note]), [[10, 'earlier'], [27, 'my bookmark']]);
+    assert.equal(files.length, 0);
+    state.editor.draft.note = 'unsaved';
+    await state.download();
+    assert.equal(files[0][0], 'notes');
+    assert.match(files[0][1], /latest[\s\S]*0:10.*earlier[\s\S]*0:27.*my bookmark/);
+    assert.doesNotMatch(files[0][1], /unsaved/);
+    state.editor.discard();
+  } finally { app.unmount(); }
+});
+
+test('late manual report requests cannot overwrite the next report or disable its retry', async () => {
+  const id = ref(352);
+  let rejectOld;
+  const report = component('ReportView', {
+    useSnapshot: () => shallowRef(snapshotData()), archivedReplay: shallowRef(null), errorText: String, commands: {
+      matchReport: async () => null, matchDestructions: async () => null, hasMatchReplay: async () => false,
+      fetchReport: () => new Promise((_, reject) => { rejectOld = reject; }),
+    } }, { './report-chart': { useReportPalette: () => ({ palette: ref({}), customEnabled: ref(false) }) },
+      '../shared/usePlayerValues': { usePlayerValues: () => ref({}) },
+      '../shared/usePlayerRatings': { usePlayerRatings: () => ref({}) } });
+  const app = renderer.createApp({ render: () => h(report, { id: id.value }) });
+  app.mount({});
+  try {
+    await flush();
+    const state = app._instance.subTree.component.setupState;
+    const old = state.requestNow();
+    id.value = 353;
+    await flush();
+    assert.equal(state.requesting, false);
+    rejectOld('old failure'); await old;
+    assert.equal(state.failure, null);
+  } finally { app.unmount(); }
+});
+
+test('scoped selection outside the loaded list keeps query and hides actions until account confirmation', async () => {
+  const nav = historyNavigation('', ref(777));
+  const original = { personal: true, accountId: 12, mode: 'ranked', query: 'Brook', favorite: true };
+  nav.historyFilter.value = original;
+  const target = { matchId: 777, report: { state: 'ready' }, selfTeam: 'alpha', selfId: 12 };
+  const rows = Array.from({ length: 100 }, (_, i) => ({ ...target, matchId: i + 1 }));
+  let release;
+  const history = component('HistoryPanel', { useSnapshot: () => shallowRef(snapshotData()), errorText: String, commands: {
+    studyPage: async (filter, limit) => {
+      if (filter.matchId != null) {
+        assert.deepEqual({ ...filter }, { ...original, matchId: 777 });
+        assert.equal(limit, 1);
+        return new Promise(resolve => { release = value => resolve(studyPage(value ? [target] : [])); });
+      }
+      return { filter, rows, total: 622 };
+    },
+  } }, { './navigation': nav });
+  const app = renderer.createApp(history); app.mount({});
+  try {
+    await flush();
+    const state = app._instance.setupState;
+    assert.equal(state.reportId, null);
+    release(true); await flush();
+    assert.equal(state.reportRow.selfId, 12);
+    assert.equal(state.reportId, 777);
+    await state.load(); await flush();
+    assert.equal(state.reportId, 777, 'refresh keeps the already confirmed report mounted');
+    release(false); await flush();
+    assert.equal(state.reportId, 1, 'missing exact row falls back to a matching game');
+    nav.selectMatch(777);
+    await flush();
+    assert.equal(state.reportId, null);
+    nav.selectMatch(2);
+    release(true); await flush();
+    assert.equal(state.reportRow.matchId, 2);
+  } finally { app.unmount(); }
+});
+
+test('removing a scoped favorite clears its report; standalone lookup can still open an out-of-scope id', async () => {
+  const nav = historyNavigation('', ref(777));
+  nav.historyFilter.value = { personal: true, accountId: 12, favorite: true };
+  let rows = [{ matchId: 777, report: { state: 'ready' }, selfId: 12 }];
+  const history = component('HistoryPanel', { useSnapshot: () => shallowRef(snapshotData()), errorText: String, commands: {
+    studyPage: async () => studyPage(rows),
+  } }, { './navigation': nav });
+  const app = renderer.createApp(history); app.mount({});
+  try {
+    const state = app._instance.setupState;
+    await flush();
+    assert.equal(state.reportId, 777);
+    rows = [];
+    await state.load(); await flush();
+    assert.equal(nav.selectedMatch.value, null);
+    assert.equal(state.reportId, null);
+    nav.historyFilter.value = {};
+    nav.selectMatch(888, true);
+    await flush();
+    assert.equal(state.reportId, 888);
+    assert.equal(state.reportRow, null);
+  } finally { app.unmount(); }
+});
+
+test('switching account with the same requested ID invalidates the delayed previous scope', async () => {
+  const nav = historyNavigation('', ref(777));
+  nav.historyFilter.value = { personal: true, accountId: 12, query: '777' };
+  const replies = new Map();
+  const history = component('HistoryPanel', { useSnapshot: () => shallowRef(snapshotData()), errorText: String, commands: {
+    studyPage: async filter => {
+      if (filter.matchId != null) return new Promise(resolve => replies.set(filter.accountId,
+        () => resolve(studyPage([{ matchId: 777, selfId: filter.accountId, report: { state: 'ready' } }]))));
+      return { filter, rows: Array.from({ length: 100 }, (_,i) => ({ matchId: i+1, report: { state: 'ready' } })), total: 602 };
+    },
+  } }, { './navigation': nav });
+  const app = renderer.createApp(history); app.mount({});
+  try {
+    const state = app._instance.setupState;
+    await flush();
+    nav.historyFilter.value = { ...nav.historyFilter.value, accountId: 13 };
+    await flush();
+    replies.get(12)(); await flush();
+    assert.equal(state.reportId, null);
+    replies.get(13)(); await flush();
+    assert.equal(state.reportRow.selfId, 13);
+    assert.equal(state.reportId, 777);
   } finally { app.unmount(); }
 });
 
@@ -531,13 +935,14 @@ test('history refresh keeps all requested pages when it overtakes an outstanding
   let hold = false;
   let release;
   const history = component('HistoryPanel', { useSnapshot: () => snapshot, archivedReplay, commands: {
-    matchHistory: async (limit, offset) => {
+    studyPage: async (filter, limit, offset) => {
       assert.ok(limit <= 500);
+      if (filter.matchId != null) return studyPage(source.filter(row => row.matchId === filter.matchId));
       const page = source.slice(offset, offset + limit);
       if (hold) { hold = false; await new Promise(resolve => { release = resolve; }); }
-      return page;
+      return studyPage(page, source.length);
     },
-  } }, { './navigation': { selectedMatch, historyPlayer: ref(null), historyQuery: ref(''), historyLimit: ref(100), historyPageSize: 100 } });
+  } }, { './navigation': historyNavigation('', selectedMatch) });
   const app = renderer.createApp(history);
   app.mount({});
   try {
@@ -639,4 +1044,56 @@ test('player batches read only newly visible or invalidated IDs, including missi
     assert.deepEqual(calls.slice(5), [[3,4,5],[3]]);
     assert.deepEqual({ ...values.value }, { 1: 5, 3: 7, 4: 6 }, 'late batch only fills the still-current player');
   } finally { scope.stop(); }
+});
+
+test('report opens with both teams and drill-down preserves the owner for shares', async () => {
+  const row = ref({matchId: 771, selfId: 1, report: {state:'ready'}});
+  const report = component('ReportView', {
+    useSnapshot: () => shallowRef(snapshotData()), archivedReplay: shallowRef(null), errorText: String, commands: {
+      matchReport: async matchId => ({matchId, mode: matchId === 771 ? 'ranked' : 'custom', analysis: {
+        matchId, winner:'alpha', durationSecs:1800, players:[1,2].map(id => ({
+          id, team:id === 1 ? 'alpha' : 'bravo', oldRating:1500, newRating:1520, units:[], sorties:1,
+          composition:[{class:'tank',count:1,value:400},{class:'other',count:1,value:600}],
+          destructionScore:1000*id, lossesScore:0, spawnedScore:6000, deployedValue:3000, objectives:null,
+        })),
+      }}),
+      matchDestructions: async () => null, hasMatchReplay: async () => false,
+    },
+  }, {
+    './career/model': loadTs('../src/main/career/model.ts'),
+    './report/performance': loadTs('../src/main/report/performance.ts'),
+    './report-chart': { useReportPalette: () => ({ palette: ref({}), customEnabled: ref(false) }) },
+    '../shared/usePlayerValues': { usePlayerValues: () => ref({}) },
+    '../shared/usePlayerRatings': { usePlayerRatings: () => ref({}) },
+  });
+  const app = renderer.createApp({ render: () => h(report, { id:row.value.matchId, row:row.value }) });
+  app.mount({});
+  try {
+    await flush();
+    const state = app._instance.subTree.component.setupState;
+    assert.ok(state.focusPlayer == null);
+    state.focusId = 1;
+    assert.equal(state.performance.delta,20);
+    assert.deepEqual([...state.performance.radar.combat],[1500,0,0,200]);
+    assert.equal(state.performance.stats.objectives,0);
+    assert.equal(state.personalRadar.combat[1],0);
+    assert.equal(state.performance.radar.preferences[3],100);
+    state.inspectPlayer(1);
+    assert.ok(state.focusPlayer == null);
+    assert.equal(state.performance, null);
+    state.inspectPlayer(1);
+    state.inspectPlayer(2);
+    assert.equal(state.performance.tone,'loss');
+    assert.equal(state.personalRadar.combat[0],1500);
+    row.value = {...row.value, matchId:772};
+    await flush();
+    assert.ok(state.focusPlayer == null);
+    state.focusId = 1;
+    assert.equal(state.performance.elo,null);
+    assert.equal(state.performance.delta,null);
+    row.value = {...row.value, selfId:2};
+    await flush();
+    assert.ok(state.focusPlayer == null);
+    assert.equal(state.personalRadar.combat[0],3000);
+  } finally { app.unmount(); }
 });

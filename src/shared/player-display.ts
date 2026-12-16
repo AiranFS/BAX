@@ -1,3 +1,5 @@
+import type { RosterRow } from "./roster";
+import type { WarningEvidence } from "./bindings/WarningEvidence";
 import { locale, tr } from "../i18n/vue";
 import type { Snapshot } from "./bindings/Snapshot";
 import type { JsonValue } from "./bindings/serde_json/JsonValue";
@@ -141,4 +143,52 @@ export function previousTags(settings: DisplaySettings, page: DisplayPage, obser
   const recorded = observed.split("、");
   return warningSymbols.filter(symbol => recorded.includes(symbol)
     && !active.some(tag => tag.symbol === symbol) && placement(settings, page, symbol) === "row");
+}
+
+export type BadgeRow = Pick<RosterRow, "labels" | "traceCount"> & {
+  profile: Pick<NonNullable<RosterRow["profile"]>, "level" | "rating"> | null;
+};
+
+function badgeDetail(tag: { detail: string; detailEn?: string | null }) {
+  return locale.value === "en" ? tag.detailEn ?? tag.detail : tag.detail;
+}
+
+/** Tooltip and profile explanations share the same current/previous tags and page overrides. */
+export function visibleBadges(row: BadgeRow, settings: DisplaySettings, page: DisplayPage, options: {
+  inCard?: boolean;
+  observedWarnings?: string | null;
+  observations?: WarningEvidence[];
+  currentMatchId?: number;
+} = {}) {
+  const { labels, traceCount, profile } = row;
+  const list = labels.map(tag => ({ symbol: tag.symbol, detail: badgeDetail(tag) }));
+  if (traceCount != null && traceCount > 0) {
+    list.push({ symbol: "标", detail: tr("BATrace 社区标记次数大于 0。\n\n共 {0} 次标记", traceCount) });
+  }
+  const level = profile?.level;
+  const rating = profile?.rating;
+  if (level != null && rating != null && ((level < 30 && rating > 2000) || (level < 50 && rating > 2500))) {
+    list.push({
+      symbol: "小",
+      detail: [
+        tr("满足以下任一项："),
+        tr("① 等级低于 30，且 ELO 高于 2000。"),
+        tr("② 等级低于 50，且 ELO 高于 2500。"),
+        "",
+        tr("当前等级 {0}  ·  ELO {1}", level, rating),
+      ].join("\n"),
+    });
+  }
+  const order = "作挂疑标远效小空车";
+  const visible = list.filter(b => placement(settings, page, b.symbol) === (options.inCard ? "hover" : "row"))
+    .sort((a, b) => order.indexOf(a.symbol) - order.indexOf(b.symbol))
+    .map(b => ({ ...b, name: badgeNames[b.symbol], previous: false,
+      evidence: options.observations?.find(e => e.symbol === b.symbol && e.observedIn === options.currentMatchId
+        && badgeDetail(e) === b.detail) }));
+  for (const symbol of previousTags(settings, page, options.observedWarnings, labels)) {
+    const evidence = options.observations?.find(e => e.symbol === symbol);
+    visible.push({ symbol, name: tr("曾标记 {0}", badgeNames[symbol]), previous: true, evidence,
+      detail: evidence ? badgeDetail(evidence) : tr("本机曾记录此标签，本局暂无该标记。") });
+  }
+  return visible;
 }

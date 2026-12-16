@@ -2,10 +2,12 @@
 import { tr } from "../i18n/vue";
 import { unitName } from "./unit-labels";
 import { computed } from "vue";
-import { mmss } from "../shared/format";
+import ReviewTime from "./ReviewTime.vue";
 import type { ReplayUnit } from "../shared/bindings/ReplayUnit";
 
+defineEmits<{ review: [seconds: number] }>();
 const props = defineProps<{
+  available: boolean;
   units: ReplayUnit[];
   targets: Map<number, { name: string; owner: string }>;
 }>();
@@ -27,7 +29,7 @@ function target(netId: number | null) {
       </header>
       <ul>
         <li v-for="(kill, i) in unit.kills" :key="i">
-          <span class="num time">{{ kill.seconds == null ? tr("时间未知") : mmss(kill.seconds * 1000) }}</span>
+          <span class="num time"><ReviewTime :seconds="kill.seconds" :available="available" :missing="tr('时间未知')" @review="$emit('review', $event)" /></span>
           <span>{{ unitName(target(kill.victimNetId)?.name ?? tr("未知目标")) }}
             <small v-if="kill.victimNetId != null" class="num">#{{ kill.victimNetId }}</small>
           </span>

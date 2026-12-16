@@ -621,6 +621,25 @@ fn early_players_are_replaced_by_the_full_roster() {
 }
 
 #[test]
+fn encounters_filter_self_matches_before_fetching_roster_rows() -> Result<()> {
+    let mut store = Store::open_in_memory()?;
+    store.record_match(state(&played(1, 1000, standard_roster())))?;
+    let plan = store
+        .conn
+        .prepare(&format!("EXPLAIN QUERY PLAN {}", Store::encounters_sql()))?
+        .query_map(params![id_to_db(ME), None::<i64>], |r| {
+            r.get::<_, String>(3)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    assert!(
+        plan.first()
+            .is_some_and(|step| step.contains("COVERING INDEX match_players_by_player")),
+        "{plan:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn encounters_count_teammates_and_opponents_separately() {
     let mut store = Store::open_in_memory().expect("打开长期库");
     // 第一场：Ash 是对手

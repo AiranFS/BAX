@@ -18,7 +18,7 @@ use crate::Result;
 use crate::db;
 use crate::error::StoreError;
 
-const MIGRATIONS: &[&str] = &[
+pub(crate) const MIGRATIONS: &[&str] = &[
     // 第 1 版：对局识别与玩家查询
     "CREATE TABLE players (
         id            INTEGER PRIMARY KEY,
@@ -179,6 +179,56 @@ const MIGRATIONS: &[&str] = &[
     "",
     "ALTER TABLE report_player_units ADD COLUMN destruction_score INTEGER;",
     "ALTER TABLE report_player_units ADD COLUMN loss_score INTEGER;",
+    // 第 18 版：比赛笔记与索引化的逐场 ELO 和平局标记。
+    "CREATE TABLE match_journals (
+        match_id INTEGER PRIMARY KEY,
+        body TEXT NOT NULL CHECK(json_valid(body))
+    ) STRICT;
+    ALTER TABLE report_modes ADD COLUMN is_draw INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE report_player_units ADD COLUMN rating_before REAL;
+    ALTER TABLE report_player_units ADD COLUMN rating_after REAL;",
+    // 第 19 版：只保留最近的变更信号，越过窗口的读者重新获取完整快照。
+    "CREATE TABLE study_changes (
+         seq INTEGER PRIMARY KEY,
+         match_id INTEGER
+     ) STRICT;
+     CREATE TRIGGER study_trim AFTER INSERT ON study_changes WHEN NEW.seq > 256
+     BEGIN DELETE FROM study_changes WHERE seq=NEW.seq-256; END;",
+    // 第 20 版：按姓名涉及的比赛刷新。257 条变更会越过 v19 的 256 条窗口，
+    // 让旧快照完整重读，避免本机账号改名时逐场写入数万条信号。
+    "DROP TRIGGER study_players_insert;
+     DROP TRIGGER study_players_delete;
+     DROP TRIGGER study_players_update;
+     CREATE TRIGGER study_players_insert AFTER INSERT ON players WHEN NEW.name IS NOT NULL
+     BEGIN
+         INSERT INTO study_changes(match_id)
+         SELECT match_id FROM match_players WHERE player_id=NEW.id
+         UNION SELECT match_id FROM report_player_units WHERE player_id=NEW.id LIMIT 257;
+     END;
+     CREATE TRIGGER study_players_delete AFTER DELETE ON players WHEN OLD.name IS NOT NULL
+     BEGIN
+         INSERT INTO study_changes(match_id)
+         SELECT match_id FROM match_players WHERE player_id=OLD.id
+         UNION SELECT match_id FROM report_player_units WHERE player_id=OLD.id LIMIT 257;
+     END;
+     CREATE TRIGGER study_players_update AFTER UPDATE ON players
+     WHEN NEW.name IS NOT OLD.name OR NEW.id<>OLD.id
+     BEGIN
+         INSERT INTO study_changes(match_id)
+         SELECT match_id FROM match_players WHERE player_id IN (OLD.id, NEW.id)
+         UNION SELECT match_id FROM report_player_units WHERE player_id IN (OLD.id, NEW.id) LIMIT 257;
+     END;
+     CREATE INDEX match_spectators ON match_players(match_id) WHERE team='spectators';",
+    // 第 21 版：只记录新扫描的依据。原有 player-warning/* 仍供列表筛选，不推断其来源或日期。
+    "CREATE TABLE warning_evidence (
+        player_id INTEGER NOT NULL,
+        observed_in INTEGER NOT NULL,
+        observed_at INTEGER NOT NULL,
+        symbol TEXT NOT NULL,
+        detail TEXT NOT NULL,
+        detail_en TEXT,
+        PRIMARY KEY(player_id, observed_in, symbol)
+    ) STRICT, WITHOUT ROWID;",
 ];
 
 /// 从接口取得的一份玩家资料，准备写入长期库。
@@ -334,6 +384,12 @@ impl Store {
             }
             if version == 17 {
                 crate::reports::backfill_combat_scores(conn)?;
+            }
+            if version == 18 {
+                crate::study::backfill(conn)?;
+            }
+            if version == 19 {
+                crate::study::install_tracking(conn)?;
             }
             Ok(())
         })?;
@@ -823,26 +879,32 @@ impl Store {
         Ok(true)
     }
 
+    // 先从覆盖索引取得比赛 ID 并排除本人场次。LEFT JOIN 让 SQLite 最后才按主键取队伍，
+    // 避免打开本人档案时逐场读取从未参与统计的名单行。
+    fn encounters_sql() -> String {
+        let playing = "mp.team IN ('alpha', 'bravo') AND m.self_team IN ('alpha', 'bravo')";
+        format!(
+            "SELECT COUNT(*),
+                    COALESCE(SUM(CASE WHEN {playing} AND mp.team = m.self_team THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN {playing} AND mp.team <> m.self_team THEN 1 ELSE 0 END), 0),
+                    MIN(m.discovered_at),
+                    MAX(m.discovered_at)
+             FROM match_players ids JOIN matches m ON m.id = ids.match_id
+             LEFT JOIN match_players mp ON mp.match_id = m.id AND mp.player_id = ids.player_id
+             WHERE ids.player_id = ?1
+               AND (m.self_id IS NULL OR m.self_id <> ids.player_id)
+               AND (?2 IS NULL OR m.id <> ?2)"
+        )
+    }
+
     /// 与一名玩家的相遇情况。`exclude` 通常是当前这场比赛，免得把它也算进“以前遇到过”。
     pub fn encounters(
         &self,
         player: PlayerId,
         exclude: Option<MatchId>,
     ) -> Result<EncounterSummary> {
-        let playing = "mp.team IN ('alpha', 'bravo') AND m.self_team IN ('alpha', 'bravo')";
-        let sql = format!(
-            "SELECT COUNT(*),
-                    COALESCE(SUM(CASE WHEN {playing} AND mp.team = m.self_team THEN 1 ELSE 0 END), 0),
-                    COALESCE(SUM(CASE WHEN {playing} AND mp.team <> m.self_team THEN 1 ELSE 0 END), 0),
-                    MIN(m.discovered_at),
-                    MAX(m.discovered_at)
-             FROM match_players mp JOIN matches m ON m.id = mp.match_id
-             WHERE mp.player_id = ?1
-               AND (m.self_id IS NULL OR m.self_id <> mp.player_id)
-               AND (?2 IS NULL OR m.id <> ?2)"
-        );
         Ok(self.conn.query_row(
-            &sql,
+            &Self::encounters_sql(),
             params![id_to_db(player.get()), exclude.map(|id| id_to_db(id.get()))],
             |row| {
                 Ok(EncounterSummary {

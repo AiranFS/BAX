@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use bax_engine::diag::{self, DiagConfig, DiagHandle, DiagLevel, DiagSettings, StderrOutput};
 use bax_engine::{Engine, EngineConfig, Snapshot, SystemClock};
@@ -50,6 +51,25 @@ pub struct AppState {
 }
 
 impl AppState {
+    fn sample(&self, action: diag::Activity, elapsed: Duration) {
+        if self.diag.level() == DiagLevel::Off {
+            return;
+        }
+        #[cfg(windows)]
+        let working_set = crate::win32::working_set_kib();
+        #[cfg(not(windows))]
+        let working_set = None;
+        self.diag.sample(action, elapsed, working_set);
+    }
+
+    /// 只测从外壳请求引擎到收到回应的时间，不读取请求参数或响应数据。
+    pub async fn measure<T>(&self, action: diag::Activity, job: impl Future<Output = T>) -> T {
+        let start = Instant::now();
+        let result = job.await;
+        self.sample(action, start.elapsed());
+        result
+    }
+
     pub fn status(&self) -> AppStatus {
         self.status.lock().map(|s| s.clone()).unwrap_or_default()
     }
@@ -71,6 +91,7 @@ impl AppState {
 }
 
 pub fn run() {
+    let startup = Instant::now();
     // --hidden：启动时不显示悬浮窗，只有托盘图标（开机自启或调试时用）
     let start_hidden = std::env::args().any(|arg| arg == "--hidden");
     // --verbose：本次运行使用详细诊断档位，不受设置影响
@@ -170,6 +191,12 @@ pub fn run() {
             commands::set_note,
             commands::refresh_player,
             commands::import_history,
+            commands::study_page,
+            commands::study_export,
+            crate::local_export::save_local_export,
+            commands::career_summary,
+            commands::match_journal,
+            commands::save_match_journal,
             commands::match_history,
             commands::match_report,
             commands::lookup_match_report,
@@ -184,6 +211,8 @@ pub fn run() {
             commands::locate_match_file,
             commands::open_match_report_file,
             commands::reveal_file_location,
+            commands::data_health,
+            commands::retry_missing_reports,
             commands::fetch_report,
             commands::get_air_status,
             crate::air::lineup::set_air_lineup,
@@ -280,6 +309,8 @@ pub fn run() {
                 crate::battle::start(handle.clone());
             }
             crate::air::start(handle.clone());
+            app.state::<AppState>()
+                .sample(diag::Activity::Startup, startup.elapsed());
             Ok(())
         })
         .build(tauri::generate_context!());
@@ -372,6 +403,8 @@ fn forward_snapshots(app: AppHandle, mut snapshots: watch::Receiver<Arc<Snapshot
         (first.alert.as_ref().map_or(0, |a| a.seq), first.ui.clone())
     };
     tauri::async_runtime::spawn(async move {
+        // 借用已有快照事件采样，空闲时不额外唤醒进程。
+        let mut next_sample = Instant::now();
         while snapshots.changed().await.is_ok() {
             let snapshot = snapshots.borrow_and_update().clone();
             if snapshot.ui.get(diag::SETTINGS_KEY) != last_ui.get(diag::SETTINGS_KEY) {
@@ -386,8 +419,14 @@ fn forward_snapshots(app: AppHandle, mut snapshots: watch::Receiver<Arc<Snapshot
                     status.diag_error = state.diag.file_error();
                 });
             }
+            let start = Instant::now();
             if let Err(err) = app.emit(SNAPSHOT_EVENT, &*snapshot) {
                 tracing::warn!(error = %err, "转发快照失败");
+            }
+            if start >= next_sample {
+                app.state::<AppState>()
+                    .sample(diag::Activity::Snapshot, start.elapsed());
+                next_sample = start + Duration::from_secs(60);
             }
             if let Some(alert) = &snapshot.alert
                 && alert.seq > last_alert

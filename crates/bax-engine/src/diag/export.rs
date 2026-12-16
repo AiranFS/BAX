@@ -43,6 +43,14 @@ pub struct Exported {
 
 /// 导出诊断包。目录里没有诊断日志时返回 `NotFound`。
 pub fn export(diag_dir: &Path, options: &ExportOptions) -> io::Result<Exported> {
+    with_samples(diag_dir, options, &[])
+}
+
+pub(super) fn with_samples(
+    diag_dir: &Path,
+    options: &ExportOptions,
+    samples: &[super::Sample],
+) -> io::Result<Exported> {
     let files = retention::list(diag_dir)?;
     let mut runs = retention::group_runs(&files);
     runs.truncate(options.runs.max(1));
@@ -100,6 +108,24 @@ pub fn export(diag_dir: &Path, options: &ExportOptions) -> io::Result<Exported> 
         redactor.players.len(),
         redactor.matches.len()
     )?;
+    if !samples.is_empty() {
+        writeln!(
+            file,
+            "\n## 运行采样（本次启动，旧到新；工作集仅含 BAX 主进程）"
+        )?;
+        writeln!(file, "# action elapsed_us working_set_KiB")?;
+        for sample in samples {
+            let memory = sample
+                .working_set_kib
+                .map_or_else(|| "-".to_owned(), |v| v.to_string());
+            writeln!(
+                file,
+                "{:?} {} {memory}",
+                sample.action,
+                sample.elapsed.as_micros()
+            )?;
+        }
+    }
     file.write_all(&body)?;
     file.flush()?;
     drop(file);

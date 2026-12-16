@@ -52,9 +52,11 @@ pub struct IndexedReport {
     pub report: StoredRaw,
     pub mode: MatchMode,
     pub units: BTreeMap<PlayerId, BTreeSet<i64>>,
+    /// 复用归档时的队伍投影：TeamId 缺键为 Alpha，显式 null 或非法值未知。
+    pub teams: BTreeMap<PlayerId, Team>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub enum MatchMode {
@@ -586,17 +588,10 @@ impl Store {
 
     pub fn match_ratings(&self, id: PlayerId) -> Result<Vec<MatchRating>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT i.match_id, i.start_time,
-                    CASE WHEN json_type(p.value, '$.OldRating') IN ('real','integer')
-                         THEN p.value ->> '$.OldRating' END,
-                    CASE WHEN json_type(p.value, '$.NewRating') IN ('real','integer')
-                         THEN p.value ->> '$.NewRating' END
+            "SELECT i.match_id, i.start_time, i.rating_before, i.rating_after
              FROM report_player_units i JOIN classified_reports c USING(match_id)
-             JOIN match_reports r USING(match_id)
-             LEFT JOIN json_each(CASE WHEN json_valid(r.raw) THEN r.raw END, '$.matchInfo.Data') p
-               ON CASE WHEN p.type = 'object' THEN COALESCE(p.value ->> '$.Id', trim(p.key)) END = i.player_id
              WHERE i.player_id = ?1 AND c.mode = 'ranked' AND i.team_id IN (0,1)
-             GROUP BY i.match_id ORDER BY i.start_time, i.match_id",
+             ORDER BY i.start_time, i.match_id",
         )?;
         let rows = stmt.query_map([id_to_db(id.get())], |row| {
             Ok(MatchRating {
@@ -658,12 +653,17 @@ impl Store {
         };
         let mode = self.report_mode(id)?.unwrap_or(MatchMode::Unknown);
         let mut stmt = self.conn.prepare_cached(
-            "SELECT player_id, unit_ids FROM report_player_units WHERE match_id = ?1",
+            "SELECT player_id, unit_ids, team_id FROM report_player_units WHERE match_id = ?1",
         )?;
         let mut rows = stmt.query([id_to_db(id.get())])?;
         let mut players = BTreeMap::new();
+        let mut teams = BTreeMap::new();
         while let Some(row) = rows.next()? {
-            players.insert(PlayerId(id_from_db(row.get(0)?)), indexed_units(row)?);
+            let id = PlayerId(id_from_db(row.get(0)?));
+            players.insert(id, indexed_units(row)?);
+            if let Some(team) = row.get::<_, Option<i64>>(2)?.and_then(Team::from_api_id) {
+                teams.insert(id, team);
+            }
         }
         drop(rows);
         tx.commit()?;
@@ -671,6 +671,7 @@ impl Store {
             report,
             mode,
             units: players,
+            teams,
         }))
     }
     pub fn report_cancelled(&self, id: MatchId) -> Result<bool> {
@@ -778,6 +779,7 @@ impl Store {
         }
         tx.prepare_cached(INDEX_COMBAT_SCORES)?
             .execute(params![id_to_db(id.get()), raw])?;
+        crate::study::index_report(&tx, id_to_db(id.get()), raw)?;
         values::saved(&tx, id_to_db(id.get()), raw)?;
         tx.commit()?;
         Ok(players)

@@ -109,23 +109,36 @@ export const fixtureSnapshot: Snapshot = {
   ui: {},
   current: {
     mode: "unknown",
-    labels: { 101: [{symbol:"疑", detail:[
+    labels: { 101: [{symbol:"疑", detailEn:
+      "5v5 reports: deployment points minus 80% of refunds exceeded 1,000 + 5 × match duration in seconds. A transfer or disconnect may affect the result.\n\n11/24 20:15 · Match ID 9000101 · Net points 8620.0 / limit 8000 · Allied transfer",
+      detail:[
       "仅统计多人对战（5v5）。",
       "出兵分超限：出兵分 − 退款分 × 80% 超过 1000 + 5 × 对局秒数。",
       "每场超限都伴随队友离场或同队移交。掉线可能提高队友收入，判定可能不准确。",
       "", "11/24 20:15  煤山  ·  对局 ID 9000101  ·  净出兵 8620.0 / 上限 8000 · 同队有单位移交，可能短暂掉线",
-    ].join("\n")}], 103:[{symbol:"挂",detail:[
+    ].join("\n")}], 103:[{symbol:"挂",detailEn:
+      "5v5 reports: 1 match with a cooldown flag in up to 15 recent ranked matches.\n\n11/24 20:15 · Match ID 9000101 · AAVP MICLIC · 14:30, available 15:14 · 44 s early",
+      detail:[
       "仅统计多人对战（5v5）。",
       "最近最多 15 场有效排位中，当前版本有 1 场单位冷却超限。单场超限即标「挂」。每场列出提前最多的一次出动。",
       "", "11/24 20:15  煤山  ·  对局 ID 9000101  ·  AAVP MICLIC · 最多 2 份 · 14:30 出动，最早 15:14 可用 · 至少提前 44 秒",
-     ].join("\n")}], 201:[{symbol:"挂",detail:[
+     ].join("\n")}], 201:[{symbol:"挂",detailEn:
+       "5v5 reports: 3 matches with cooldown flags in up to 15 recent ranked matches.\n\n11/24 20:15 · Match ID 9000101 · 44 s early\n11/23 18:10 · Match ID 9000102 · 90 s early\n11/22 12:40 · Match ID 9000103 · 25 s early",
+       detail:[
       "仅统计多人对战（5v5）。",
       "最近最多 15 场有效排位中，当前版本有 3 场单位冷却超限。单场超限即标「挂」。每场列出提前最多的一次出动。",
       "", "11/24 20:15  煤山  ·  对局 ID 9000101  ·  AAVP MICLIC · 最多 2 份 · 14:30 出动，最早 15:14 可用 · 至少提前 44 秒",
       "11/23 18:10  黑海岸  ·  对局 ID 9000102  ·  M142 HIMARS · 最多 2 份 · 20:30 出动，最早 22:00 可用 · 至少提前 90 秒",
       "11/22 12:40  煤山  ·  对局 ID 9000103  ·  Motostrelki · 最多 8 份 · 6:00 出动，最早 6:25 可用 · 至少提前 25 秒",
     ].join("\n")}], 102: [
-      { symbol: "效", detail: [
+      { symbol: "效", detailEn: [
+        "At least five ranked matches with at least five deployments each, averaging at least 0.8 kills per unit and 1.6 times the average of the other nine players.",
+        "11/24 20:15 · Match ID 8999927 · 1.24 / 0.62",
+        "11/23 18:10 · Match ID 8999853 · 1.20 / 0.70",
+        "11/22 12:40 · Match ID 8999816 · 0.95 / 0.56",
+        "11/20 09:15 · Match ID 8999779 · 1.43 / 0.70",
+        "11/18 13:00 · Match ID 8999742 · 1.08 / 0.61",
+      ].join("\n"), detail: [
         "至少 5 场排位，每场同时满足：",
         "① 派出至少 5 个单位。",
         "② 每单位平均击杀至少 0.8 个敌人，",
@@ -137,7 +150,9 @@ export const fixtureSnapshot: Snapshot = {
         "11/20 09:15  死亡中心  ·  对局 ID 8999779  ·  本人 1.43 / 其余九人 0.70",
         "11/18 13:00  煤山  ·  对局 ID 8999742  ·  本人 1.08 / 其余九人 0.61",
       ].join("\n") },
-      { symbol: "车", detail: [
+      { symbol: "车", detailEn:
+        "Possible party of two · Birch_the_Longest_Name_In_Lobby and Ash were teammates in three matches.\n\n11/24 20:15 · Match ID 8999927\n11/23 18:10 · Match ID 8999853\n11/22 12:40 · Match ID 8999816",
+        detail: [
         "本局同队，且曾整组同队：",
         "2–4 人：至少 3 场",
         "5 人：至少 2 场",
@@ -207,6 +222,16 @@ export function fixtureDetail(id: number): PlayerDetail | null {
     traceCount: p.traceCount,
     traceCheckedAt: p.traceCount == null ? null : now - 30_000,
     observedWarnings: pastWarnings[id] ?? null,
+    warningEvidence: [
+      ...(fixtureSnapshot.current?.labels[id] ?? []).filter(tag => tag.symbol !== "车").map(tag => ({
+        ...tag, detailEn: tag.detailEn ?? null, observedIn: 9000001, observedAt: now - 120_000,
+      })),
+      ...(id === 101 ? [{
+        symbol: "远", observedIn: 8999964, observedAt: now - day,
+        detail: "远程火力异常样本\n11/24 20:15 · 对局 ID 8999927\n11/23 18:10 · 对局 ID 8999853\n11/22 12:40 · 对局 ID 8999816",
+        detailEn: "Ranged fire samples\n11/24 20:15 · Match ID 8999927\n11/23 18:10 · Match ID 8999853\n11/22 12:40 · Match ID 8999816",
+      }] : []),
+    ],
     profile: p.profile,
     fetchedAt: p.profileFetchedAt,
     firstSeenAt: now - 120 * day,
@@ -248,7 +273,7 @@ export function fixtureHits(query: string): PlayerHit[] {
 // ------------------------------------------------------------ 比赛记录与战后分析
 
 // 最后一个是虚构的长地图名，用来检查比赛记录列表的省略
-const maps = ["Airport", "Central Village", "Suwalki", "Baltiisk", "Coast", "Northern Industrial Harbor District"];
+const maps = ["Riga Airport", "Central Village", "Suwalki Gap", "Baltiisk Peninsula", "Black Coast", "Northern Industrial Harbor District"];
 
 export const fixtureMatches: HistoryRow[] = Array.from({ length: 13 }, (_, i) => {
   const matchId = 9000001 - i * 37;
@@ -399,6 +424,7 @@ export function fixtureReport(id: number): MatchReportView | null {
       oldRating: old,
       newRating: old == null || row.isDraw ? old : old + (playerWon ? 9 + Math.round(rand() * 8) : -(8 + Math.round(rand() * 8))),
       deployedValue: deployed,
+      spawnedScore: [...units.values()].reduce((sum, u) => sum + u.deployedScore, 0),
       destructionScore: [...units.values()].reduce((sum, u) => sum + u.scoredDeployments.reduce((n, s) => n + s.destructionScore, 0), 0),
       lossesScore: Math.round(deployed * (0.4 + rand() * 0.5)),
       destruction: Math.floor(10 + rand() * 40),

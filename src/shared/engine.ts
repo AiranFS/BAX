@@ -5,9 +5,15 @@ import { getLocale } from "../i18n";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { shallowRef, type ShallowRef } from "vue";
+import { snapshotFeed } from "./efficiency";
 import type { ReplayLabelColors } from "../replay/theme";
 
 import type { ApiRequestCounts } from "./bindings/ApiRequestCounts";
+import type { CareerSummary } from "./bindings/CareerSummary";
+import type { MatchJournal } from "./bindings/MatchJournal";
+import type { StudyFilter } from "./bindings/StudyFilter";
+import type { StudyPage } from "./bindings/StudyPage";
+import type { StudyRow } from "./bindings/StudyRow";
 import type { HistoryRow } from "./bindings/HistoryRow";
 import type { ImportSummary } from "./bindings/ImportSummary";
 import type { MatchReportView } from "./bindings/MatchReportView";
@@ -66,7 +72,7 @@ export interface AppStatus {
   diagError: string | null;
 }
 
-const snapshot = shallowRef<Snapshot | null>(null);
+const { snapshot, accept: acceptSnapshot } = snapshotFeed;
 const appStatus = shallowRef<AppStatus | null>(null);
 export const archivedReplay = shallowRef<{ matchId: number } | null>(null);
 const replayFileDownloads = new Map<number, Promise<void>>();
@@ -85,14 +91,6 @@ function downloadReplayFile(id: number): Promise<void> {
     .finally(() => { replayFileDownloads.delete(id); });
   replayFileDownloads.set(id, download);
   return download;
-}
-
-function acceptSnapshot(next: Snapshot) {
-  // 事件与主动读取可能乱序到达，以修订号为准
-  const current = snapshot.value;
-  if (!current || next.revision >= current.revision) {
-    snapshot.value = next;
-  }
 }
 
 function subscribe(): Promise<void> {
@@ -203,6 +201,12 @@ export const commands = {
   setNote: (id: number, body: string) => invoke<void>("set_note", { id, body }),
   refreshPlayer: (id: number) => invoke<void>("refresh_player", { id }),
   /** 比赛记录，新的在前，带战报状态。 */
+  studyPage: (filter: Partial<StudyFilter> = {}, limit = 100, offset = 0) =>
+    invoke<StudyPage>("study_page", { filter, limit, offset }),
+  studyExport: (filter: Partial<StudyFilter> = {}) => invoke<StudyRow[]>("study_export", { filter }),
+  careerSummary: (filter: Partial<StudyFilter> = {}) => invoke<CareerSummary>("career_summary", { filter }),
+  matchJournal: (id: number) => invoke<MatchJournal>("match_journal", { id }),
+  saveMatchJournal: (id: number, journal: MatchJournal) => invoke<MatchJournal>("save_match_journal", { id, journal }),
   matchHistory: (limit = 100, offset = 0, query = "", player: number | null = null) => invoke<HistoryRow[]>("match_history", { limit, offset, query, player }),
   /** 一场比赛的战后分析；还没有战报时为 null。 */
   matchReport: (id: number) => invoke<MatchReportView | null>("match_report", { id }),
@@ -224,6 +228,8 @@ export const commands = {
   revealFileLocation: (path: string) => invoke<void>("reveal_file_location", { path }),
   openMatchReportFile: (id: number) => invoke<string>("open_match_report_file", { id }),
   /** 立即去取战报，取不到时按时间表继续等。 */
+  dataHealth: () => invoke<import("./bindings/DataHealth").DataHealth>("data_health"),
+  retryMissingReports: () => invoke<number>("retry_missing_reports"),
   fetchReport: (id: number) => invoke<void>("fetch_report", { id }),
   /** 省略文件时导入当前目录里的全部游戏日志。 */
   importHistory: (files?: string[]) => invoke<ImportSummary>("import_history", { files }),

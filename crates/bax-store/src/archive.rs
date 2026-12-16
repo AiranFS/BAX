@@ -48,7 +48,7 @@ pub struct PlayerHit {
 }
 
 /// 与本机玩家的关系。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 pub enum Relation {
@@ -90,13 +90,17 @@ pub(crate) fn like_pattern(query: &str) -> String {
     pattern
 }
 
+const REPORT_PLAYER_NAME: &str = "SELECT COALESCE(
+    (SELECT report_name FROM report_player_units WHERE player_id=?1 AND report_name IS NOT NULL
+     ORDER BY start_time DESC, match_id DESC LIMIT 1), 'ID ' || ?1)
+ WHERE EXISTS (SELECT 1 FROM report_player_units WHERE player_id=?1)";
+
 impl Store {
     pub fn report_player_name(&self, id: PlayerId) -> Result<Option<String>> {
-        Ok(self.conn.query_row(
-            "SELECT COALESCE(report_name, 'ID ' || player_id) FROM report_player_units
-             WHERE player_id = ?1 ORDER BY report_name IS NULL, start_time DESC, match_id DESC LIMIT 1",
-            [id_to_db(id.get())], |row| row.get(0),
-        ).optional()?)
+        Ok(self
+            .conn
+            .query_row(REPORT_PLAYER_NAME, [id_to_db(id.get())], |row| row.get(0))
+            .optional()?)
     }
 
     /// 以档案玩家为中心，合并游戏日志和战报名单。相同玩家在同一场只计一次。
@@ -504,6 +508,29 @@ mod tests {
             )
             .expect("写入资料");
         store
+    }
+
+    #[test]
+    fn study_report_name_reads_latest_nonempty_name_without_sorting() -> crate::Result<()> {
+        let db = Store::open_in_memory()?;
+        db.conn.execute_batch(
+            "INSERT INTO match_reports(match_id,raw,fetched_at) VALUES(1,'{}',1),(2,'{}',1),(3,'{}',1);
+             INSERT INTO report_player_units(match_id,player_id,unit_ids,start_time,report_name) VALUES
+             (1,31,'[]',10,'Older'),(2,31,'[]',10,'Newer'),(3,31,'[]',20,NULL),(3,42,'[]',20,NULL);"
+        )?;
+        assert_eq!(
+            db.report_player_name(PlayerId(31))?.as_deref(),
+            Some("Newer")
+        );
+        assert_eq!(
+            db.report_player_name(PlayerId(42))?.as_deref(),
+            Some("ID 42")
+        );
+        assert_eq!(db.report_player_name(PlayerId(53))?, None);
+        let mut stmt = db.conn.prepare(REPORT_PLAYER_NAME)?;
+        stmt.query_row([31], |_| Ok(()))?;
+        assert_eq!(stmt.get_status(rusqlite::StatementStatus::Sort), 0);
+        Ok(())
     }
 
     #[test]

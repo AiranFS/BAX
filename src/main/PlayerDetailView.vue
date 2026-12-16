@@ -11,7 +11,7 @@ import type { PlayerFight } from "../shared/bindings/PlayerFight";
 import { playerAverages, combatAxes, preferenceAxes, unitPreferenceSections } from "../shared/player-analysis";
 import { playerArchiveRevision } from "../shared/player-archive";
 import { profileRefreshes, refreshProfile, syncFights } from "./player-fight-sync";
-import { goBack, openPlayer, openPlayerPreview, playerPreview as preview } from "./navigation";
+import { careerView, goBack, openCareer, openPlayer, openPlayerHistory, openPlayerPreview, playerPreview as preview } from "./navigation";
 import PlayerRadar from "../shared/PlayerRadar.vue";
 import PlayerUnitPreferences from "./PlayerUnitPreferences.vue";
 import PlayerFightArchive from "./PlayerFightArchive.vue";
@@ -23,7 +23,7 @@ import PlayerBadges from "../shared/PlayerBadges.vue";
 import { countries } from "../../crates/bax-engine/src/spec-units.json";
 import Sparkline from "./Sparkline.vue";
 import SpecIcon from "../shared/SpecIcon.vue";
-import { includesStrength, ratingMode } from "../shared/player-display";
+import { badgeNames, displaySettings, includesStrength, ratingMode, visibleBadges } from "../shared/player-display";
 import PlayerRatingBadge from "../shared/PlayerRatingBadge.vue";
 import PlayerBanBadge from "./PlayerBanBadge.vue";
 import type { PlayerRating } from "../shared/usePlayerRatings";
@@ -37,7 +37,29 @@ const fights = shallowRef<PlayerFight[]>([]);
 const averages = computed(() => playerAverages(fights.value));
 const preferenceSections = computed(() => unitPreferenceSections(fights.value));
 const now = useNow(60_000);
-const detail = ref<PlayerDetail | null>(null);
+const detail = shallowRef<PlayerDetail | null>(null);
+const coPlayerQuery = ref("");
+const coPlayerList = ref<HTMLUListElement>();
+const coPlayers = computed(() => detail.value?.coPlayers ?? []);
+const filteredCoPlayers = computed(() => {
+  const query = coPlayerQuery.value.trim().normalize("NFKC").toLowerCase();
+  return query ? coPlayers.value.filter(p => String(p.id).includes(query) ||
+    p.name?.normalize("NFKC").toLowerCase().includes(query)) : coPlayers.value;
+});
+// 搜索始终覆盖完整名单；滚动或键盘走到末尾才追加节点。
+const chunkSize = 60;
+const renderLimit = ref(chunkSize);
+const visibleCoPlayers = computed(() => filteredCoPlayers.value.slice(0, renderLimit.value));
+function revealCoPlayers() {
+  const list = coPlayerList.value;
+  if (list && list.scrollHeight - list.scrollTop - list.clientHeight < 160 && renderLimit.value < filteredCoPlayers.value.length) {
+    renderLimit.value += chunkSize;
+  }
+}
+watch(coPlayerQuery, () => {
+  renderLimit.value = chunkSize;
+  if (coPlayerList.value) coPlayerList.value.scrollTop = 0;
+});
 const loading = ref(false);
 const missing = ref(false);
 const failure = ref<string | null>(null);
@@ -57,6 +79,17 @@ const noteDraft = computed({
 const refreshingPlayers = reactive(new Set<number>());
 const refreshing = computed(() => refreshingPlayers.has(props.id));
 const snapshot = useSnapshot();
+const badgeRow = computed(() => archiveBadges(props.id, snapshot.value?.current, detail.value?.profile, detail.value?.traceCount));
+const badges = computed(() => visibleBadges(badgeRow.value, displaySettings(snapshot.value), "profile", {
+  observedWarnings: detail.value?.observedWarnings,
+  observations: detail.value?.warningEvidence,
+  currentMatchId: snapshot.value?.current?.matchId,
+}));
+const showTrace = computed(() => badges.value.some(tag => tag.symbol === "标"));
+const traceCheckedAt = computed(() => badgeRow.value.traceCount === detail.value?.traceCount ? detail.value?.traceCheckedAt : null);
+function checkedTime(at: number) {
+  return new Date(at).toLocaleString(locale.value, { dateStyle: "medium", timeStyle: "short", hour12: false });
+}
 const showStrength = computed(() => includesStrength(ratingMode(snapshot.value, "profile")));
 const pageActive = ref(true);
 const profileMaxAge = 24 * 60 * 60 * 1000;
@@ -91,6 +124,8 @@ async function load() {
 watch(() => props.id, () => {
   noteMessage.value = null;
   detail.value = null;
+  coPlayerQuery.value = "";
+  renderLimit.value = chunkSize;
   missing.value = false;
   fights.value = [];
   archiveReady.value = false;
@@ -157,10 +192,6 @@ const factionFavorites = computed(() => factions.map(faction => {
   return { ...faction, top };
 }));
 const maxSpecGames = computed(() => Math.max(1, ...(detail.value?.profile?.favoriteSpecs.map(s => s.games) ?? [])));
-
-function date(at: number): string {
-  return new Date(at).toLocaleString(locale.value, { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
-}
 
 async function saveNote() {
   if (savingNote.value || !noteDirty.value) return;
@@ -236,7 +267,7 @@ async function refresh(id: number, manual = true) {
           <h2 :class="{ 'banned-nickname': detail?.profile?.rank === -1 && nickname }">{{ title }}</h2>
           <PlayerBanBadge v-if="detail?.profile?.rank === -1" />
           <UnitPreferenceBadge :preference="preference" />
-          <PlayerBadges page="profile" :observed-warnings="detail?.observedWarnings" :row="archiveBadges(id, snapshot?.current, detail?.profile, detail?.traceCount)" />
+          <PlayerBadges page="profile" :observed-warnings="detail?.observedWarnings" :row="badgeRow" />
           <button v-if="detail" type="button" class="favorite" :aria-pressed="detail.isFavorite"
             :disabled="savingFavorites.has(id)" :aria-label="tr('收藏玩家')" :title="detail.isFavorite ? tr('取消收藏') : tr('收藏玩家')" @click="toggleFavorite">
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
@@ -257,6 +288,8 @@ async function refresh(id: number, manual = true) {
         <small v-if="detail?.firstSeenAt != null && archiveReady && !hasSyncedFights && !refreshing" class="hint first-sync">
           {{ tr("尚未查询近期战局，当前统计仅基于本地战报。") }}
         </small>
+        <button v-if="detail?.isSelf || careerView.accountId === id" type="button" @click="openCareer(id)">{{ tr("我的战绩") }}</button>
+        <button v-else type="button" :title="tr('在比赛记录中查看包含这名玩家的对局')" @click="openPlayerHistory(id, title)">{{ tr("同场记录") }}</button>
         <button class="feature-action" :title="tr('刷新玩家资料和最近 20 场对局')" :disabled="refreshing" @click="refresh(id)">{{ refreshing ? tr("正在刷新…") : tr("刷新资料") }}</button>
       </div>
     </div>
@@ -264,11 +297,27 @@ async function refresh(id: number, manual = true) {
     <p v-if="missing && refreshing" class="hint" role="status">{{ tr("正在获取玩家资料…") }}</p>
     <p v-else-if="missing" class="hint">{{ tr("本地还没有这名玩家的资料。点击“刷新资料”可从 STB 获取。") }}</p>
 
+    <details v-if="detail && badges.length" :key="id" class="badge-evidence">
+      <summary>{{ tr("标记依据") }}</summary>
+      <section v-for="tag in badges" :key="tag.symbol">
+        <div class="row">
+          <strong>{{ badgeNames[tag.symbol] }}</strong>
+          <span class="hint">{{ tag.previous ? tr("历史标记") : tr("当前标记") }}</span>
+          <span v-if="tag.evidence" class="hint">{{ tr("本机记录于对局 {0} · {1}", tag.evidence.observedIn, checkedTime(tag.evidence.observedAt)) }}</span>
+          <span v-else-if="tag.symbol === '标' && traceCheckedAt != null" class="hint">{{ tr("标记查询时间 {0}", checkedTime(traceCheckedAt)) }}</span>
+          <span v-else-if="tag.symbol === '小' && detail.fetchedAt != null" class="hint">{{ tr("玩家资料 · {0}", checkedTime(detail.fetchedAt)) }}</span>
+          <span v-if="tag.evidence || (!tag.previous && !['标', '小', '作'].includes(tag.symbol))" class="hint">{{ tr("战报样本") }}</span>
+        </div>
+        <p>{{ tag.previous && !tag.evidence ? tr("旧记录只保留了标签，缺少依据和时间。") : tag.detail }}</p>
+      </section>
+      <small class="hint">{{ tr("标记仅供参考，请结合实际对局判断。") }}</small>
+    </details>
+
     <div v-if="detail" class="overview">
     <div class="stats">
       <div><label>ELO</label><span class="num big">{{ rating(detail.profile?.rating) }}</span></div>
       <div><label>{{ tr("等级") }}</label><span class="num">{{ detail.profile?.level ?? "–" }}</span></div>
-      <div v-if="detail.traceCount != null && detail.traceCount > 0" :title="detail.traceCheckedAt != null ? tr('标记查询时间 {0}', date(detail.traceCheckedAt)) : undefined"><label>{{ tr("BATrace 标记") }}</label><span class="num">{{ tr("{0} 次", detail.traceCount) }}</span></div>
+      <div v-if="showTrace" :title="traceCheckedAt != null ? tr('标记查询时间 {0}', checkedTime(traceCheckedAt)) : undefined"><label>{{ tr("BATrace 标记") }}</label><span class="num">{{ tr("{0} 次", badgeRow.traceCount) }}</span></div>
       <div><label>{{ tr("排名") }}</label><span class="num">{{ detail.profile?.rank ?? "–" }}</span></div>
       <div><label>{{ tr("排位场次") }}</label><span class="num">{{ detail.profile?.ratingGames ?? "–" }}</span></div>
       <div><label>{{ tr("胜率") }}</label><span class="num">{{ percent(detail.profile?.ranked?.winRate) }}</span></div>
@@ -329,14 +378,22 @@ async function refresh(id: number, manual = true) {
       <PlayerUnitPreferences :sections="preferenceSections" />
 
       <div class="archive-summary">
-        <section>
-          <h3>{{ tr("同场玩家") }}</h3>
-          <ul v-if="detail.coPlayers.length" class="co-players">
-            <li v-for="player in detail.coPlayers" :key="player.id">
-              <a :href="`?tab=players&player=${player.id}`" @click.exact.prevent="openPlayer(player.id)">{{ player.name ?? `ID ${player.id}` }}</a>
-              <span class="num">{{ tr("{0} 场", player.games) }}</span>
-            </li>
-          </ul>
+        <section class="peers" :class="{ compact: coPlayers.length < 9 }">
+          <h3>{{ tr("同场玩家") }} <span v-if="coPlayers.length" class="num hint" aria-live="polite">
+            {{ coPlayerQuery.trim() ? filteredCoPlayers.length + " / " : "" }}{{ coPlayers.length }}
+          </span></h3>
+          <template v-if="coPlayers.length">
+            <input v-model="coPlayerQuery" type="search" :placeholder="tr('按昵称或 ID 搜索')"
+              :aria-label="tr('搜索同场玩家')" @keydown.esc.stop="coPlayerQuery = ''" />
+            <ul v-if="filteredCoPlayers.length" ref="coPlayerList" class="co-players" @scroll.passive="revealCoPlayers">
+              <li v-for="(player, index) in visibleCoPlayers" :key="player.id">
+                <a :href="`?tab=players&player=${player.id}`" :title="`ID ${player.id}`" @click.exact.prevent="openPlayer(player.id)"
+                  @focus="index === renderLimit - 1 && (renderLimit += chunkSize)">{{ player.name || `ID ${player.id}` }}</a>
+                <span class="num">{{ tr("{0} 场", player.games) }}</span>
+              </li>
+            </ul>
+            <p v-else class="hint" role="status">{{ tr("没有匹配的同场玩家。") }}</p>
+          </template>
           <p v-else class="hint">{{ tr("收录的对局中，暂无同场两次及以上的玩家。") }}</p>
         </section>
         <section id="elo-history"><h3>{{ tr("ELO 变化") }}</h3><Sparkline :key="id" :matches="detail.matchRatings ?? []" :history="detail.history" /></section>
@@ -354,6 +411,13 @@ async function refresh(id: number, manual = true) {
 .head h2 {
   margin: 0;
 }
+.badge-evidence { margin-top: calc(10px * var(--bax-density)); overflow-wrap: anywhere; }
+.badge-evidence summary { width: fit-content; cursor: pointer; color: var(--bax-link); padding: 3px 0; }
+.badge-evidence summary:hover { text-decoration: underline; }
+.badge-evidence summary:focus-visible { outline: 2px solid var(--bax-accent); outline-offset: 2px; }
+.badge-evidence section { margin-block: 8px; padding-top: 8px; border-top: 1px solid var(--bax-border); }
+.badge-evidence .row { flex-wrap: wrap; }
+.badge-evidence p { white-space: pre-line; line-height: 1.5; margin: 5px 0; font-variant-numeric: tabular-nums; }
 .dossier, .metadata { display: contents; }
 
 .faction-specs {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15em),1fr));gap:12px;}
@@ -393,11 +457,23 @@ async function refresh(id: number, manual = true) {
 .archive-summary section { min-width:0; padding:12px; border:1px solid var(--bax-border); border-radius:var(--bax-radius-sm); }
 .archive-summary h3 { margin:0 0 10px; }
 .archive-summary p { margin:0; }
-.co-players { list-style:none; margin:0; padding:0; max-height:12em; overflow:auto; }
-.co-players li { display:flex; align-items:baseline; justify-content:space-between; gap:8px; padding:4px 2px; }
-.co-players a { overflow-wrap:anywhere; color:var(--bax-link); }
-.co-players .num { flex:none; color:var(--bax-muted); }
-@container (max-width:520px) { .archive-summary { grid-template-columns:minmax(0,1fr); } }
+.peers { display:flex; flex-direction:column; }
+.peers h3 { display:flex; align-items:center; justify-content:space-between; }
+.peers input { width:100%; padding:.45em .65em; margin-bottom:.45em; color:var(--bax-fg); background:var(--bax-surface-2); border:1px solid var(--bax-border); border-radius:var(--bax-radius-sm); }
+.peers p { padding:.4em 0; }
+.co-players { list-style:none; padding:0; margin:0; overflow:auto; overscroll-behavior:contain; min-height:12em; flex:1 0 0; }
+.peers.compact { align-self:start; }
+.compact .co-players { flex:auto; min-height:0; }
+.co-players li { display:flex; align-items:baseline; justify-content:space-between; gap:8px; padding:.42em .3em; }
+.co-players li + li { border-top:1px solid var(--bax-divider); }
+.co-players li:hover { background:var(--bax-row-hover); }
+.co-players a { text-overflow:ellipsis; white-space:nowrap; overflow:hidden; color:var(--bax-link); }
+.co-players .num { flex:none; color:var(--bax-soft); }
+.peers :focus-visible { outline:2px solid var(--bax-accent-text); outline-offset:1px; }
+@container (max-width:38em) {
+  .archive-summary { grid-template-columns:minmax(0,1fr); }
+  .peers:not(.compact) .co-players { min-height:16em; }
+}
 .overview {display:grid;grid-template-columns:minmax(185px,1fr) minmax(0,2fr);align-items:start;gap:16px;margin:20px 0 8px;}
 .radars {min-width:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 16px;}
 .sample-warning {grid-column:1/-1;text-align:center;margin:0;font-size:calc(12px * var(--bax-font-scale));line-height:1.45;color:var(--bax-caution);}

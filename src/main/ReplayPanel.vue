@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, ref, shallowRef, watch } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { tr } from "../i18n/vue";
 import { parseReplayLabelCode } from "../replay/label-colors";
 import type { ReplayLabelColors } from "../replay/theme";
@@ -13,6 +13,8 @@ import { colors, useReportPalette } from "./report-chart";
 const MatchReplayView = defineAsyncComponent(() => import("./MatchReplayView.vue"));
 const snapshot = useSnapshot();
 const scene = shallowRef<ReplaySceneFile | null>(null);
+const panel = ref<HTMLElement>();
+onMounted(() => { panel.value?.closest("main")?.scrollTo(0, 0); });
 const busy = ref("");
 const error = ref("");
 let revision = 0;
@@ -26,7 +28,7 @@ watch(selectedReplay, async target => {
   busy.value = tr("正在查找本机回放…");
   try {
     const local = await commands.replayScene(target.id);
-    if (request === revision) scene.value = local;
+    if (request === revision && local?.match === target.id) scene.value = local;
   } catch (err) {
     if (request === revision) error.value = errorText(err);
   } finally {
@@ -53,6 +55,13 @@ async function openFile(source: "file" | "download") {
     if (request === revision) busy.value = "";
   }
 }
+
+// 只补可读地图名；地图资源仍由回放自身的场景键 map 定位。
+const mapName = computed(() => selectedReplay.value?.map);
+const displayScene = computed(() => {
+  const file = scene.value;
+  return file && mapName.value ? { ...file, mapName: mapName.value } : file;
+});
 
 const selfId = computed(() => selectedReplay.value?.selfId ?? snapshot.value?.selfId ?? null);
 const observer = computed(() => selectedReplay.value?.observer ?? selfId.value);
@@ -86,7 +95,7 @@ const mapPalette = computed(() => {
 </script>
 
 <template>
-  <section class="card replay-page">
+  <section ref="panel" class="card replay-page">
     <header class="row">
       <h2>{{ tr("对局回放") }}</h2>
       <span v-if="selectedReplay && !scene" class="hint num">{{ tr("对局 ID {0}", selectedReplay.id) }}</span>
@@ -94,7 +103,7 @@ const mapPalette = computed(() => {
     </header>
     <p v-if="busy" role="status" class="hint">{{ busy }}</p>
     <p v-else-if="error" role="alert" class="error">{{ error }}</p>
-    <MatchReplayView v-if="scene" :scene="scene" :observer="observer" :palette="mapPalette" />
+    <MatchReplayView v-if="displayScene" :scene="displayScene" :target="selectedReplay" :observer="observer" :palette="mapPalette" />
     <div v-else-if="!busy && selectedReplay" class="empty">
       <p v-if="!error">{{ tr("本机未找到本场回放。") }}</p>
       <button type="button" class="primary" @click="openFile('download')">{{ tr("下载并播放") }}</button>
@@ -105,6 +114,7 @@ const mapPalette = computed(() => {
 
 <style scoped>
 .replay-page { min-width: 0; }
+header { flex-wrap: wrap; }
 header h2 { margin: 0; }
 header button { margin-inline-start: auto; }
 .empty { margin-block-start: 16px; }

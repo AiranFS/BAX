@@ -66,6 +66,8 @@ export interface DiagSettings {
 export type SkinSettings = Appearance;
 
 interface Settings {
+  "ui.efficiency": { enabled: boolean };
+  "ui.onboarding": { dismissed: boolean };
   "ui.battle": { enabled: boolean };
   "ui.gameLifecycle": { exitWithGame: boolean };
   "ui.radarBaselines": Record<string, number>;
@@ -80,6 +82,8 @@ interface Settings {
 }
 
 export const defaults: Settings = {
+  "ui.efficiency": { enabled: false },
+  "ui.onboarding": { dismissed: false },
   "ui.battle": { enabled: true },
   "ui.gameLifecycle": { exitWithGame: false },
   "ui.radarBaselines": {},

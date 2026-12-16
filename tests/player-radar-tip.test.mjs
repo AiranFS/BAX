@@ -40,6 +40,18 @@ test('read-only and compact radars keep their theme layers without nested intera
   try {
     const { default: Radar } = await server.ssrLoadModule('/src/shared/PlayerRadar.vue');
     const { combatAxes, preferenceAxes } = loadTs('../src/shared/player-analysis.ts');
+    const { default: Performance } = await server.ssrLoadModule('/src/main/career/PerformanceRadar.vue');
+    const values = combatAxes.map(a => a.median);
+    const samples = {games: 8, destructionGames: 7, lossGames: 6, efficiencyGames: 7};
+    const history = await renderToString(h(Performance, { values, samples, compare: false, referenceLabel:'base',
+      history: true, comparison: values.map(v => v * .85) }));
+    assert.equal((history.match(/tabindex="0"/g) ?? []).length, 4);
+    assert.match(history, /有效对局 7 场/);
+    assert.match(history, /class="[^"]*historical-reference/);
+    assert.doesNotMatch(history, /class="benchmark"/);
+    const match = await renderToString(h(Performance, { values, compare:true, referenceLabel:'base', comparison: values }));
+    assert.doesNotMatch(match, /tabindex=|historical-reference/);
+    assert.match(match, /class="benchmark"/);
     for (const [axes, mode] of [[combatAxes, 'readOnly'], [preferenceAxes, 'readOnly'], [preferenceAxes, 'compact']]) {
       const markup = await renderToString(h(Radar, { [mode]: true, axes, title: 'test', games: 3,
         values: axes.map(a => a.median) }));

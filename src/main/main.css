@@ -129,6 +129,12 @@ button,
   cursor: pointer;
 }
 
+:root[data-lightweight] .shell * {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+
 button:hover:not(:disabled),
 .button-link:hover {
   border-color: var(--bax-accent);

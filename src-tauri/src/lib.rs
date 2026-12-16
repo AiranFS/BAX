@@ -6,6 +6,7 @@ mod data_transfer;
 #[cfg(windows)]
 pub mod game_watch;
 mod hotkeys;
+mod local_export;
 mod notices;
 mod overlay;
 mod placement;

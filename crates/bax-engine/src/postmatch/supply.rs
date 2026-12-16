@@ -58,8 +58,12 @@ pub(super) fn consumption(
                 .players
                 .iter()
                 .find(|v| i64::try_from(v.id.get()) == Ok(id));
-            let team = human.and_then(|h| h.team).or(p.team())?;
-            if !team.is_playing() || (human.is_none() && id >= 0) {
+            let team = if id < 0 {
+                p.team()
+            } else {
+                human.and_then(|h| h.team)
+            }?;
+            if !team.is_playing() {
                 return None;
             }
             let mut models = BTreeMap::new();

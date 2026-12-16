@@ -1,47 +1,13 @@
 <script setup lang="ts">
-import { locale, tr } from "../i18n/vue";
+import { tr } from "../i18n/vue";
 import { computed } from "vue";
 import HoverTip from "./HoverTip.vue";
-import type { RosterRow } from "./roster";
-
-import { badgeNames as names, badgeSymbol, displaySettings, placement, previousTags, type DisplayPage } from "./player-display";
+import { badgeNames as names, badgeSymbol, displaySettings, visibleBadges, type BadgeRow, type DisplayPage } from "./player-display";
 import { useSnapshot } from "./engine";
 
 const snapshot = useSnapshot();
-const props = defineProps<{ page: DisplayPage; inCard?: boolean; observedWarnings?: string | null; row: Pick<RosterRow, "labels" | "traceCount"> & {
-  profile: Pick<NonNullable<RosterRow["profile"]>, "level" | "rating"> | null;
-} }>();
-const order = "作挂疑标远效小空车";
-const badges = computed(() => {
-  const { labels, traceCount, profile } = props.row;
-  const list = labels.map(({ symbol, detail, detailEn }) => ({ symbol, detail: locale.value === "en" ? detailEn ?? detail : detail }));
-  if (traceCount != null && traceCount > 0) {
-    list.push({ symbol: "标", detail: tr("BATrace 社区标记次数大于 0。\n\n共 {0} 次标记", traceCount) });
-  }
-  const level = profile?.level;
-  const rating = profile?.rating;
-  if (level != null && rating != null && ((level < 30 && rating > 2000) || (level < 50 && rating > 2500))) {
-    list.push({
-      symbol: "小",
-      detail: [
-        tr("满足以下任一项："),
-        tr("① 等级低于 30，且 ELO 高于 2000。"),
-        tr("② 等级低于 50，且 ELO 高于 2500。"),
-        "",
-        tr("当前等级 {0}  ·  ELO {1}", level, rating),
-      ].join("\n"),
-    });
-  }
-  const settings = displaySettings(snapshot.value);
-  const visible = list.filter(b => placement(settings, props.page, b.symbol) === (props.inCard ? "hover" : "row"))
-    .sort((a, b) => order.indexOf(a.symbol) - order.indexOf(b.symbol))
-    .map(b => ({ ...b, name: names[b.symbol], previous: false }));
-  for (const symbol of previousTags(settings, props.page, props.observedWarnings, labels)) {
-    visible.push({ symbol, name: tr("曾标记 {0}", names[symbol]), previous: true,
-      detail: tr("本机曾记录此标签，本局暂无该标记。") });
-  }
-  return visible;
-});
+const props = defineProps<{ page: DisplayPage; inCard?: boolean; observedWarnings?: string | null; row: BadgeRow }>();
+const badges = computed(() => visibleBadges(props.row, displaySettings(snapshot.value), props.page, props));
 
 const tips = computed(() => badges.value.map(b => ({
   key:b.symbol, title:badgeSymbol(b.symbol)+" · "+b.name, detail:b.detail,

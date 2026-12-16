@@ -19,7 +19,7 @@ use clap::{Parser, Subcommand};
 #[derive(Debug, Parser)]
 #[command(name = "bax", version, about = "BAX 开发与验证工具")]
 struct Cli {
-    /// 数据目录；省略时使用环境变量 BAX_DATA_DIR，再省略则是 %LOCALAPPDATA%\BAX
+    /// 数据目录；省略时依次使用 BAX_DATA_DIR、便携目录、%LOCALAPPDATA% 下的 BAX（Debug 为 BAX-Debug）
     #[arg(long, global = true)]
     data_dir: Option<PathBuf>,
     /// 同时把诊断日志写进数据目录下的 diag\（与桌面应用相同的格式）

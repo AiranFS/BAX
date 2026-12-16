@@ -19,13 +19,15 @@ import PlayerClassBars, { type ClassBarRow } from "./PlayerClassBars.vue";
 import DeploymentTreemap from "./DeploymentTreemap.vue";
 import UnitIcon from "./UnitIcon.vue";
 import ReturnBadge from "./ReturnBadge.vue";
+import ReviewTime from "./ReviewTime.vue";
+import type { ExplorerState } from "./navigation";
 import CheckFilter from "./CheckFilter.vue";
 import { useSnapshot, errorText } from "../shared/engine";
 import { useSetting, saveSetting } from "../shared/settings";
 
-const props = defineProps<{ analysis: MatchAnalysis; players: PlayerReport[]; teams: Team[]; teamLabel: (team: Team) => string; teamColor: (team: Team | null) => string; playerColor: (id:number) => string; customColors: boolean; loadingScores: boolean }>();
-const emit = defineEmits<{ range: [start: number, end: number] }>();
-const mode = ref<"scatter" | "tree" | "players" | "life" | "field">("scatter");
+const props = defineProps<{ analysis: MatchAnalysis; players: PlayerReport[]; teams: Team[]; teamLabel: (team: Team) => string; teamColor: (team: Team | null) => string; playerColor: (id:number) => string; customColors: boolean; loadingScores: boolean; available: boolean; initial?: ExplorerState }>();
+const emit = defineEmits<{ review: [seconds: number]; range: [start: number, end: number] }>();
+const mode = ref<ExplorerState["mode"]>(props.initial?.mode ?? "scatter");
 const explorer = ref<HTMLElement | null>(null);
 const controls = ref<HTMLElement | null>(null);
 const laneId = useId();
@@ -291,6 +293,31 @@ watch(() => mode.value === "scatter" ? [0, fullEnd.value] : mode.value === "fiel
 // Localizing the same entries must not dismiss an open unit detail.
 watch([() => props.analysis.sorties, team, () => [...selectedPlayers.value], () => [...selectedKinds.value],
   query, includeRefunded, mode, scopeStart, scopeEnd], () => { closeSelection(); selected.value = []; }, { flush: "sync" });
+const detailList = ref<HTMLElement>();
+function snapshot(): ExplorerState {
+  return { mode: mode.value, start: start.value, end: end.value, expanded: [...expandedPlayers.value],
+    selected: [...selected.value], team: team.value, players: [...selectedPlayers.value], kinds: [...selectedKinds.value],
+    query: query.value, includeRefunded: includeRefunded.value, slice: manualSlice.value,
+    plot: plot.value?.scrollTop ?? 0, detail: detailList.value?.scrollTop ?? 0 };
+}
+defineExpose({ snapshot });
+// 与报告一起重建时，先恢复筛选再还原明细，避免筛选监听器清空已选项。
+if (props.initial) {
+  const state = props.initial;
+  setRange(state.start, state.end);
+  team.value = state.team;
+  selectedPlayers.value = state.players;
+  selectedKinds.value = state.kinds;
+  query.value = state.query;
+  includeRefunded.value = state.includeRefunded;
+  manualSlice.value = state.slice;
+  expandedPlayers.value = new Set(state.expanded);
+  selected.value = state.selected;
+  onMounted(() => {
+    if (plot.value) plot.value.scrollTop = state.plot;
+    if (detailList.value) detailList.value.scrollTop = state.detail;
+  });
+}
 watch(mode, async next => {
   if (next === "field" && manualSlice.value != null) {
     manualSlice.value = Math.min(recordEnd.value, end.value, Math.max(start.value, manualSlice.value));
@@ -404,7 +431,7 @@ watch(mode, async next => {
       <section class="detail" :aria-label="tr('选中单位详情')" aria-live="polite">
         <div class="heading"><h4>{{ tr("单位详情") }} <span v-if="detail.length" class="muted">{{ tr("{0} 次出兵", detail.length) }}</span></h4><button v-if="detail.length" @click="selected = []">{{ tr("取消选择") }}</button></div>
         <p v-if="!detail.length" class="muted">{{ tr("点击时间线上的单位，详情固定在这里。") }}</p>
-        <div v-else class="detail-list">
+        <div v-else ref="detailList" class="detail-list">
           <article v-for="s in detail" :key="s.key">
             <div class="unit-title">
               <UnitIcon unit-only :id="s.unitId" :thumbnail="s.thumbnail" :name="s.unitName" :kind="s.class" />
@@ -415,6 +442,10 @@ watch(mode, async next => {
             </div>
             <p><span v-if="owners.get(s.player)?.name">{{ owners.get(s.player)?.name }} · </span>{{ tr("{0}分 · 阵亡 CD {1}", s.cost, s.loadout?.deathCooldownSecs != null ? time(s.loadout.deathCooldownSecs) : tr("未知")) }}</p>
             <p class="sortie-times">{{ tr("出兵 {0} ·", time(s.spawnSecs)) }} <template v-if="s.endsAt != null">{{ tr("{0} {1} · 存续 {2}", endLabel(s), time(s.endsAt), time(s.endsAt - s.spawnSecs)) }}</template><template v-else>{{ tr("回收时间未知") }}</template></p>
+            <div v-if="available" class="row">
+              <ReviewTime :seconds="s.spawnSecs" available @review="$emit('review', $event)" />
+              <ReviewTime v-if="(s.refunded ? s.refundSecs : s.deathSecs) != null" :seconds="s.refunded ? s.refundSecs : s.deathSecs" available @review="$emit('review', $event)" />
+            </div>
             <p>{{ tr("击毁 {0}", s.kills) }}<span v-if="s.airdropped"> {{ tr("· 空投") }}</span><template v-if="s.transferRecipients.length">
               · {{ tr("曾由 {0} 接管", s.transferRecipients.map(playerName).join(" / ")) }}
               · {{ s.lastController == null ? tr("最终控制者未知") : s.lastController === s.player ? tr("已归还出兵者") : tr("最后由 {0} 控制", playerName(s.lastController)) }}

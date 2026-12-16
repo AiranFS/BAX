@@ -63,5 +63,6 @@ pub struct PlayerDetail {
     pub trace_count: Option<u32>,
     pub trace_checked_at: Option<Timestamp>,
     pub observed_warnings: Option<String>,
+    pub warning_evidence: Vec<bax_store::study::WarningEvidence>,
     pub co_players: Vec<bax_store::CoPlayer>,
 }

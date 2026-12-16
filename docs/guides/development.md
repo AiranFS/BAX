@@ -1,6 +1,6 @@
 # 开发指南
 
-状态：生效 · 更新：2026-12-05
+状态：生效 · 更新：2026-12-15
 
 本文说明如何在本机构建、测试和运行 BAX。分支与提交约定见 [CONTRIBUTING.md](../../CONTRIBUTING.md)。
 
@@ -58,7 +58,7 @@ npm run typecheck                 # 前端类型检查
 npm run bindings                  # Rust 一侧改了快照类型之后，重新生成 src/shared/bindings
 ```
 
-`bax-app.exe --hidden` 启动时不显示悬浮窗，只有托盘图标。数据目录与命令行工具相同，也可以用 `BAX_DATA_DIR` 指定。
+`bax-app.exe --hidden` 启动时不显示悬浮窗，只有托盘图标。Debug 和 Release 默认使用独立的[数据目录](../architecture/overview.md#存储)。显式指定 `BAX_DATA_DIR` 或使用便携目录时，两种构建都遵循指定路径。
 
 “设置 → 随游戏启动与退出”提供两个独立选项。自动启动会将同目录的 `bax-game-watch.exe` 注册到当前用户的 Windows 登录启动项，沿用当前数据目录。监听程序每两秒检查当前会话，每次游戏启动最多打开一次 BAX。自动退出会在观测到游戏进程结束时退出 BAX。
 
@@ -66,7 +66,7 @@ npm run bindings                  # Rust 一侧改了快照类型之后，重新
 
 ### 诊断日志
 
-桌面应用把运行过程写进 `%LOCALAPPDATA%\BAX\diag\`，每次启动一个文件，开发版同时输出到终端。格式、档位和隐私规则见 [ADR-0007](../adr/0007-diagnostic-logging.md)。
+桌面应用把运行过程写进数据目录下的 `diag\`，每次启动一个文件，开发版同时输出到终端。格式、档位和隐私规则见 [ADR-0007](../adr/0007-diagnostic-logging.md)。
 
 | 想要 | 做法 |
 |---|---|
@@ -161,7 +161,7 @@ npm --prefix "$briefingRepo" run sync -- "$verifiedBax"
 | `bax diag export [--runs N] [--out 文件]` | 导出最近 N 次运行（默认 2）的诊断包，玩家 ID、比赛 ID 和用户名已替换 |
 | `bax replay-scene <回放.zip> [--out 目录]` | 把一场回放整理成回放查看器的场景 JSON（默认 `.local/replay-scenes/`），并登记进目录里的 `index.json`；输出含真实玩家名 |
 
-全局参数 `--data-dir` 指定数据目录；不指定时使用环境变量 `BAX_DATA_DIR`，再不指定则是 `%LOCALAPPDATA%\BAX`，与桌面应用相同。试验时建议指向一个临时目录，免得把试验数据混进日常使用的数据：
+全局参数 `--data-dir` 指定数据目录；省略时沿用桌面应用的[目录选择规则](../architecture/overview.md#存储)。试验时建议指向一个临时目录，免得把试验数据混进日常使用的数据：
 
 ```powershell
 .\target\release\bax.exe --data-dir .local\data logs import
