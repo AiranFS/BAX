@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use bax_core::{MatchId, PlayerId, ReminderRule};
 use bax_engine::diag::{self, ExportOptions};
+use bax_engine::{CareerSummary, MatchJournal, StudyFilter, StudyPage, StudyRow};
 use bax_engine::{
     CommandError, HistoryRow, ImportSummary, MatchReportView, PlayerDetail, PlayerHit, Snapshot,
 };
@@ -538,6 +539,69 @@ pub async fn refresh_player(state: State<'_, AppState>, id: u64) -> CommandResul
         .refresh_player(PlayerId(id))
         .await
         .map_err(rejected("refresh_player"))
+}
+
+#[tauri::command]
+pub async fn study_page(
+    state: State<'_, AppState>,
+    filter: StudyFilter,
+    limit: Option<u32>,
+    offset: Option<u32>,
+) -> Result<StudyPage, String> {
+    state
+        .engine
+        .study_page(filter, limit.unwrap_or(100), offset.unwrap_or(0))
+        .await
+        .map_err(rejected("study_page"))
+}
+
+#[tauri::command]
+pub async fn study_export(
+    state: State<'_, AppState>,
+    filter: StudyFilter,
+) -> Result<Vec<StudyRow>, String> {
+    state
+        .engine
+        .study_export(filter)
+        .await
+        .map_err(rejected("study_export"))
+}
+
+#[tauri::command]
+pub async fn career_summary(
+    state: State<'_, AppState>,
+    filter: StudyFilter,
+) -> Result<CareerSummary, String> {
+    state
+        .engine
+        .career_summary(filter)
+        .await
+        .map_err(rejected("career_summary"))
+}
+
+#[tauri::command]
+pub async fn match_journal(
+    state: State<'_, AppState>,
+    id: MatchId,
+) -> Result<MatchJournal, String> {
+    state
+        .engine
+        .match_journal(id)
+        .await
+        .map_err(rejected("match_journal"))
+}
+
+#[tauri::command]
+pub async fn save_match_journal(
+    state: State<'_, AppState>,
+    id: MatchId,
+    journal: MatchJournal,
+) -> Result<MatchJournal, String> {
+    state
+        .engine
+        .save_match_journal(id, journal)
+        .await
+        .map_err(rejected("save_match_journal"))
 }
 
 /// 比赛记录，新的在前。

@@ -526,6 +526,47 @@ impl ReplayAvailability {
             .is_ok_and(|file| file.is_some())
     }
 
+    /// 一次筛选至多枚举两次目录；只对其他条件已通过的比赛校验实际文件。
+    pub(crate) fn batch(&self, cache: &Path, game: Option<&Path>) -> impl Fn(MatchId) -> bool {
+        let candidates = std::cell::OnceCell::new();
+        move |id| {
+            let files = candidates.get_or_init(|| {
+                let mut files = BTreeMap::<MatchId, Vec<PathBuf>>::new();
+                for (dir, prefixed) in
+                    std::iter::once((cache, false)).chain(game.map(|p| (p, true)))
+                {
+                    let Ok(entries) = fs::read_dir(dir) else {
+                        continue;
+                    };
+                    for entry in entries.flatten() {
+                        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                        let canonical = if prefixed {
+                            name.rfind("_fight_")
+                                .map_or(name.as_str(), |i| &name[i + 1..])
+                        } else {
+                            &name
+                        };
+                        let Some(number) = canonical
+                            .strip_prefix("fight_")
+                            .and_then(|s| s.strip_suffix(".replay.zip"))
+                        else {
+                            continue;
+                        };
+                        let Ok(number) = number.parse() else { continue };
+                        let id = MatchId(number);
+                        if canonical == filename(id) {
+                            files.entry(id).or_default().push(entry.path());
+                        }
+                    }
+                }
+                files
+            });
+            files
+                .get(&id)
+                .is_some_and(|paths| paths.iter().any(|path| self.verify(path, id).is_ok()))
+        }
+    }
+
     fn verify(&self, path: &Path, id: MatchId) -> Result<(), String> {
         let file = File::open(path).map_err(|e| e.to_string())?;
         let metadata = file.metadata().map_err(|e| e.to_string())?;
@@ -809,7 +850,13 @@ mod tests {
         let local = dir.path().join(filename(id));
         let downloaded = game.join(format!("download_{}", filename(id)));
         let index = ReplayAvailability::default();
-        let available = || index.has_local(dir.path(), Some(&game), id);
+        let available = || {
+            let single = index.has_local(dir.path(), Some(&game), id);
+            let batch = index.batch(dir.path(), Some(&game));
+            assert_eq!(batch(id), single);
+            assert!(!batch(MatchId(999)));
+            single
+        };
         assert!(!available());
         fixture_with_stream(&local, id, 1, &[]);
         assert!(available());

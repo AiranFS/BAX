@@ -47,6 +47,9 @@ mod spec_worker;
 mod specs;
 mod strength;
 mod strength_worker;
+pub mod study;
+pub use bax_store::study::MatchJournal;
+pub use study::{CareerSummary, StudyFilter, StudyPage, StudyRow};
 mod team_overview;
 mod unit_preferences;
 

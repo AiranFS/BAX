@@ -1,0 +1,486 @@
+use super::*;
+use bax_core::{Connection, MatchState, Phase, RosterEntry, Team, Timeline};
+use bax_store::study::MatchJournal;
+use bax_store::{ReportMeta, Store};
+use std::cell::Cell;
+
+fn t(i: i64) -> Timestamp {
+    Timestamp::from_millis(1_700_000_000_000 + i * 1000)
+}
+fn local(store: &mut Store, id: u64, me: Option<u64>, side: Team) -> bax_store::Result<()> {
+    store.record_match(&MatchState {
+        match_id: MatchId(id),
+        phase: Phase::Ended,
+        connection: Connection::Disconnected,
+        rejoined: false,
+        map: Some("日志地图".into()),
+        scenario: None,
+        deck: None,
+        game_version: Some("1.3.0".into()),
+        early: vec![],
+        connecting_names: vec![],
+        has_ai: false,
+        self_name: None,
+        self_id: me.map(PlayerId),
+        roster: vec![
+            RosterEntry {
+                id: PlayerId(me.unwrap_or(31)),
+                name: Some("Flint".into()),
+                team: side,
+            },
+            RosterEntry {
+                id: PlayerId(42),
+                name: Some("Brook".into()),
+                team: Team::Alpha,
+            },
+        ],
+        clock: None,
+        times: Timeline {
+            discovered_at: t(id as i64 + 5000),
+            loading_at: None,
+            game_room_at: None,
+            scenario_loaded_at: None,
+            ended_at: None,
+            left_at: None,
+        },
+        end_cause: None,
+    })
+}
+fn remote(
+    store: &mut Store,
+    id: u64,
+    at: Option<Timestamp>,
+    winner: Option<Team>,
+) -> bax_store::Result<()> {
+    store.save_report(MatchId(id),r#"{"matchInfo":{"Data":{
+        "31":{"Name":"Flint","TeamId":1,"UnitData":{"a":{"Id":4},"b":{"Id":12}},"OldRating":1510,"NewRating":1521,"Destruction":3,"DestructionScore":700,"Losses":2},
+        "42":{"Name":"Brook","TeamId":1},"53":{"Name":"Ford"}
+    }}}"#,ReportMeta{start_time:at,duration_secs:Some(600),map_id:Some(5),winner}, t(999))
+}
+fn never(_: MatchId) -> bool {
+    panic!("无录像条件时不应探测")
+}
+#[test]
+fn study_merges_accounts_without_counting_remote_spectators_or_strangers() -> bax_store::Result<()>
+{
+    let mut db = Store::open_in_memory()?;
+    db.set_setting("self.playerId", &PlayerId(31))?;
+    local(&mut db, 1, Some(31), Team::Alpha)?;
+    remote(&mut db, 1, Some(t(1)), Some(Team::Bravo))?;
+    remote(&mut db, 2, None, Some(Team::Alpha))?;
+    local(&mut db, 3, Some(31), Team::Spectators)?;
+    local(&mut db, 4, Some(91), Team::Alpha)?;
+    db.save_report(
+        MatchId(5),
+        r#"{"matchInfo":{"Data":{"31":{"TeamId":100}}}}"#,
+        Default::default(),
+        t(5),
+    )?;
+    db.save_report(
+        MatchId(6),
+        r#"{"matchInfo":{"Data":{"91":{"TeamId":1},"42":{}}}}"#,
+        Default::default(),
+        t(6),
+    )?;
+    let mut cache = StudyCache::default();
+    let f = StudyFilter::default().career();
+    let index = cache.load(&db, &f)?;
+    let summary = index.summary(&f, never);
+    assert_eq!(summary.totals.total, 2);
+    assert_eq!(summary.filter.account_id, Some(PlayerId(31)));
+    assert_eq!(summary.facets.accounts.len(), 2);
+    assert_eq!(summary.coverage.total, 2);
+    assert_eq!(summary.totals.dated, 1);
+    assert_eq!(summary.totals.win_rate, Some(0.5));
+    let page = index.page(&summary.filter, 100, 0, never);
+    assert_eq!(page.total, 2);
+    assert_eq!(page.rows[0].self_team, Some(Team::Bravo));
+    assert_eq!(page.rows[0].at, Some(t(1)));
+    assert_eq!(page.rows[1].at, None);
+    assert_eq!(page.rows[1].outcome, StudyOutcome::Loss);
+    assert_eq!(page.rows[1].self_team, Some(Team::Bravo));
+    assert_eq!(page.rows[1].map.as_deref(), Some("里加机场"));
+    assert!(!page.rows[1].has_local_log);
+    let teammate = StudyFilter {
+        player: Some(PlayerId(42)),
+        relation: Some(Relation::Teammate),
+        ..summary.filter.clone()
+    };
+    assert_eq!(index.page(&teammate, 100, 0, never).total, 2);
+    let other = StudyFilter {
+        account_id: Some(PlayerId(91)),
+        ..f.clone()
+    };
+    assert_eq!(
+        cache.load(&db, &other)?.summary(&other, never).totals.total,
+        1
+    );
+    let stranger = StudyFilter {
+        account_id: Some(PlayerId(42)),
+        ..f
+    };
+    assert_eq!(
+        cache
+            .load(&db, &stranger)?
+            .summary(&stranger, never)
+            .totals
+            .total,
+        0
+    );
+    let all = StudyFilter::default();
+    let history = cache.load(&db, &all)?.page(&all, 100, 0, never);
+    assert_eq!(history.total, 4);
+    assert!(
+        history
+            .rows
+            .iter()
+            .any(|r| r.self_team == Some(Team::Spectators))
+    );
+    Ok(())
+}
+
+#[test]
+fn study_aggregates_before_paging_and_intersects_every_filter() -> bax_store::Result<()> {
+    let mut db = Store::open_in_memory()?;
+    for id in 1..=123 {
+        local(&mut db, id, Some(31), Team::Bravo)?;
+        remote(&mut db, id, Some(t(id as i64)), Some(Team::Bravo))?;
+        db.save_match_journal(
+            MatchId(id),
+            MatchJournal {
+                favorite: true,
+                note: "开局试验".into(),
+                tags: vec!["重点".into()],
+                queue: QueueMode::Solo,
+                ..Default::default()
+            },
+        )?;
+    }
+    let f = StudyFilter {
+        account_id: Some(PlayerId(31)),
+        from: Some(t(2)),
+        to: Some(t(123)),
+        mode: Some(MatchMode::Ranked),
+        map: Some("里加机场".into()),
+        version: Some("1.3.0".into()),
+        faction: Some(TeamFaction::Ru),
+        specs: Some(vec![8, 12]),
+        player: Some(PlayerId(53)),
+        relation: Some(Relation::Opponent),
+        query: Some("airport".into()),
+        outcome: Some(StudyOutcome::Win),
+        report: Some(StudyReport::Ready),
+        has_replay: Some(true),
+        favorite: Some(true),
+        tag: Some("重点".into()),
+        note: Some("试验".into()),
+        queue: Some(QueueMode::Solo),
+        ..Default::default()
+    };
+    let index = StudyCache::default().load(&db, &f)?;
+    let calls = Cell::new(0);
+    let replay = |_: MatchId| {
+        calls.set(calls.get() + 1);
+        true
+    };
+    let StudyPage { total, rows, .. } = index.page(&f, 100, 0, replay);
+    assert_eq!(total, 121);
+    assert_eq!(rows.len(), 100);
+    assert_eq!(calls.get(), 121);
+    assert_eq!(rows[0].match_id, MatchId(122));
+    assert_eq!(rows[0].duration_ms, Some(600_000));
+    let more = index.page(&f, 100, 100, replay);
+    assert_eq!(more.rows.len(), 21);
+    assert_eq!(more.rows.last().expect("尾页").match_id, MatchId(2));
+    let summary = index.summary(&f, replay);
+    assert_eq!(summary.maps[0].totals.total, total);
+    assert_eq!(summary.teammates[0].id, PlayerId(42));
+    assert_eq!(summary.teammates[0].totals.total, total);
+    assert_eq!(summary.performance.kills, 363);
+    assert_eq!(summary.performance.loss_score_samples, 0);
+    assert_eq!(summary.totals.rating_delta, Some(1331.0));
+    assert_eq!(summary.totals.peak_rating, Some(1521.0));
+    assert_eq!(summary.streaks.longest_win, total);
+    assert_eq!(summary.ratings.len(), 121);
+    let drill = StudyFilter {
+        day: Some(summary.daily[0].key.clone()),
+        ..summary.filter
+    };
+    assert_eq!(
+        index.page(&drill, 100, 0, replay).total,
+        summary.daily[0].totals.total
+    );
+    assert_eq!(index.export(&f, replay).len(), 121);
+    assert!(index.export(&f, |_| false).is_empty());
+    for mismatch in [
+        StudyFilter {
+            faction: Some(TeamFaction::Us),
+            ..f.clone()
+        },
+        StudyFilter {
+            map: Some("日志地图".into()),
+            ..f.clone()
+        },
+        StudyFilter {
+            mode: Some(MatchMode::Pve),
+            ..f.clone()
+        },
+        StudyFilter {
+            outcome: Some(StudyOutcome::Draw),
+            ..f.clone()
+        },
+        StudyFilter {
+            specs: Some(vec![8, 13]),
+            ..f.clone()
+        },
+        StudyFilter {
+            version: Some("1.0".into()),
+            ..f.clone()
+        },
+        StudyFilter {
+            relation: Some(Relation::Teammate),
+            ..f.clone()
+        },
+        StudyFilter {
+            queue: Some(QueueMode::Unknown),
+            ..f.clone()
+        },
+        StudyFilter {
+            report: Some(StudyReport::Missing),
+            ..f.clone()
+        },
+        StudyFilter {
+            favorite: Some(false),
+            ..f.clone()
+        },
+        StudyFilter {
+            tag: Some("待查".into()),
+            ..f.clone()
+        },
+        StudyFilter {
+            note: Some("中局".into()),
+            ..f.clone()
+        },
+    ] {
+        assert_eq!(index.page(&mismatch, 100, 0, never).total, 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn study_frequent_players_are_not_accounts_and_other_connection_commits_refresh()
+-> bax_store::Result<()> {
+    let temp = tempfile::tempdir().expect("temp");
+    let path = temp.path().join("archive.db");
+    let mut db = Store::open(&path)?;
+    for id in 1..=6 {
+        local(&mut db, id, None, Team::Bravo)?;
+        remote(&mut db, id, Some(t(1)), Some(Team::Bravo))?;
+    }
+    let mut reader = StudyReader::open(&path)?;
+    let f = StudyFilter::default().career();
+    let summary = reader.load(&f)?.summary(&f, never);
+    assert!(summary.facets.accounts.is_empty());
+    assert_eq!(summary.totals.total, 0);
+    db.set_setting("self.playerId", &PlayerId(31))?;
+    let summary = reader.load(&f)?.summary(&f, never);
+    assert_eq!(summary.totals.wins, 6);
+    db.save_match_journal(
+        MatchId(3),
+        MatchJournal {
+            favorite: true,
+            ..Default::default()
+        },
+    )?;
+    let filter = StudyFilter {
+        favorite: Some(true),
+        ..summary.filter
+    };
+    assert_eq!(
+        reader.load(&filter)?.export(&filter, never)[0].match_id,
+        MatchId(3)
+    );
+    db.set_setting("self.playerId", &PlayerId(53))?;
+    let next = reader.load(&f)?.summary(&f, never);
+    assert_eq!(next.filter.account_id, Some(PlayerId(53)));
+    assert_eq!(next.totals.losses, 6);
+    Ok(())
+}
+
+#[test]
+fn study_separates_draw_unknown_and_zero_with_coverage_and_streaks() -> bax_store::Result<()> {
+    let mut db = Store::open_in_memory()?;
+    local(&mut db, 1, Some(31), Team::Bravo)?;
+    local(&mut db, 2, Some(31), Team::Bravo)?;
+    db.request_report(MatchId(2), t(1))?;
+    db.save_report(MatchId(3),r#"{"matchInfo":{"Data":{"31":{"OldRating":1500,"NewRating":1500}},"VictoryLevel":40,"WinnerTeam":101}}"#,
+       ReportMeta{start_time:Some(t(3)),..Default::default()},t(10))?;
+    db.save_report(
+        MatchId(4),
+        r#"{"matchInfo":{"Data":{"31":{}},"WinnerTeam":101}}"#,
+        ReportMeta {
+            start_time: Some(t(4)),
+            ..Default::default()
+        },
+        t(10),
+    )?;
+    let filter = StudyFilter::default().career();
+    let mut cache = StudyCache::default();
+    let summary = cache.load(&db, &filter)?.summary(&filter, never);
+    assert_eq!((summary.totals.draws, summary.totals.unknown), (1, 1));
+    assert_eq!(summary.totals.win_rate, None);
+    assert_eq!(summary.totals.rating_delta, Some(0.0));
+    assert_eq!(summary.totals.rated, 1);
+    assert_eq!(summary.coverage.total, 4);
+    assert_eq!(summary.queues[0].key, QueueMode::Unknown);
+    assert_eq!(summary.queues[0].totals.total, 2);
+    let pending = StudyFilter {
+        personal: true,
+        report: Some(StudyReport::Pending),
+        ..Default::default()
+    };
+    assert_eq!(
+        cache
+            .load(&db, &pending)?
+            .page(&pending, 100, 0, never)
+            .total,
+        1
+    );
+    for id in 5..=8 {
+        remote(
+            &mut db,
+            id,
+            Some(t(id as i64)),
+            Some(if id == 5 { Team::Bravo } else { Team::Alpha }),
+        )?;
+    }
+    let updated = cache.load(&db, &filter)?.summary(&filter, never);
+    assert_eq!(updated.totals.win_rate, Some(0.25));
+    assert_eq!(updated.streaks.current, -3);
+    assert_eq!(updated.streaks.longest_loss, 3);
+    Ok(())
+}
+
+#[test]
+fn study_mixed_sources_match_the_report_perspective() -> bax_store::Result<()> {
+    let mut db = Store::open_in_memory()?;
+    for (id, logged, reported, expected) in [
+        (71, Team::Alpha, Some(1), Team::Bravo),
+        (72, Team::Bravo, None, Team::Alpha),
+        (73, Team::Spectators, Some(1), Team::Spectators),
+        (74, Team::Alpha, Some(100), Team::Spectators),
+    ] {
+        local(&mut db, id, Some(31), logged)?;
+        let mut actor = serde_json::json!({"Name":"Flint"});
+        if let Some(team) = reported {
+            actor["TeamId"] = team.into();
+        }
+        let raw=serde_json::json!({"matchInfo":{"MapId":5,"Data":{"31":actor,"42":{"TeamId":1},"53":{}}}}).to_string();
+        db.save_report(
+            MatchId(id),
+            &raw,
+            ReportMeta {
+                map_id: Some(5),
+                ..Default::default()
+            },
+            t(10),
+        )?;
+        let view = crate::postmatch::load_view(&db, MatchId(id), &Default::default())
+            .expect("read")
+            .expect("view");
+        assert_eq!(view.self_team, Some(expected));
+
+        let analysis = view.analysis.expect("analysis");
+        let seat = analysis.players.iter().find(|p| p.id == PlayerId(31));
+        assert_eq!(
+            seat.and_then(|p| p.team),
+            expected.is_playing().then_some(expected)
+        );
+    }
+    let f = StudyFilter {
+        personal: true,
+        ..Default::default()
+    };
+    let page = StudyCache::default().load(&db, &f)?.page(&f, 100, 0, never);
+    assert_eq!(page.total, 2);
+    Ok(())
+}
+
+/// cargo test -p bax-engine --lib study_benchmark -- --ignored --nocapture
+#[test]
+#[ignore = "使用临时库构造 50,000 场战报并测量热读 P95"]
+fn study_benchmark() -> bax_store::Result<()> {
+    use std::time::Instant;
+    fn p95(n: usize, mut run: impl FnMut()) -> f64 {
+        let mut samples = Vec::new();
+        for _ in 0..n {
+            let start = Instant::now();
+            run();
+            samples.push(start.elapsed());
+        }
+        samples.sort();
+        samples[(n * 95).div_ceil(100) - 1].as_secs_f64() * 1000.0
+    }
+    let temp = tempfile::tempdir().expect("temp");
+    let path = temp.path().join("sample.db");
+    let mut db = Store::open(&path)?;
+    let reader = Store::open_read_only(&path)?;
+    let mut data = serde_json::Map::new();
+    for id in 31..41 {
+        data.insert(id.to_string(),serde_json::json!({"Name":format!("Sample-{id}"),"TeamId":id%2,
+            "OldRating":1510,"NewRating":1521,"UnitData":{"a":{"Id":4},"b":{"Id":12}},"Destruction":3,"Losses":2}));
+    }
+    let raw = serde_json::json!({"matchInfo":{"Data":data}}).to_string();
+    let mut done = 0;
+    for n in [100u32, 1000, 10_000, 50_000] {
+        for id in done + 1..=n {
+            local(&mut db, id.into(), Some(31), Team::Bravo)?;
+            db.save_report(
+                MatchId(id.into()),
+                &raw,
+                ReportMeta {
+                    start_time: Some(t(i64::from(id) * 1800)),
+                    map_id: Some(5),
+                    winner: Some(Team::Bravo),
+                    duration_secs: Some(1800),
+                },
+                t(123),
+            )?;
+        }
+        done = n;
+        let f = StudyFilter::default();
+        let mut cache = StudyCache::default();
+        let start = Instant::now();
+        assert_eq!(cache.load(&reader, &f)?.page(&f, 100, 0, never).total, n);
+        let cold = start.elapsed().as_secs_f64() * 1000.0;
+        let mut page = |offset: u32| {
+            let result = cache
+                .load(&reader, &f)
+                .expect("index")
+                .page(&f, 100, offset, never);
+            assert_eq!(result.total, n);
+            assert_eq!(result.rows.len(), 100);
+        };
+        let first = p95(40, || page(0));
+        let last = p95(40, || page(n - 100));
+        let career = StudyFilter::default().career();
+        let read = || reader.match_ratings(PlayerId(31)).expect("ratings");
+        assert_eq!(read().len(), n as usize);
+        let ratings = p95(20, || {
+            std::hint::black_box(read());
+        });
+        let mut summary = || {
+            let result = cache
+                .load(&reader, &career)
+                .expect("index")
+                .summary(&career, never);
+            assert_eq!(result.totals.total, n);
+        };
+        summary();
+        let stats = p95(20, summary);
+        eprintln!(
+            "study {n}: cold {cold:.2} ms; P95 first {first:.2}, last {last:.2}, career {stats:.2}, match_ratings {ratings:.2} ms"
+        );
+    }
+    Ok(())
+}

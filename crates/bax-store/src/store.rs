@@ -18,7 +18,7 @@ use crate::Result;
 use crate::db;
 use crate::error::StoreError;
 
-const MIGRATIONS: &[&str] = &[
+pub(crate) const MIGRATIONS: &[&str] = &[
     // 第 1 版：对局识别与玩家查询
     "CREATE TABLE players (
         id            INTEGER PRIMARY KEY,
@@ -179,6 +179,14 @@ const MIGRATIONS: &[&str] = &[
     "",
     "ALTER TABLE report_player_units ADD COLUMN destruction_score INTEGER;",
     "ALTER TABLE report_player_units ADD COLUMN loss_score INTEGER;",
+    // 第 18 版：比赛笔记与索引化的逐场 ELO 和平局标记。
+    "CREATE TABLE match_journals (
+        match_id INTEGER PRIMARY KEY,
+        body TEXT NOT NULL CHECK(json_valid(body))
+    ) STRICT;
+    ALTER TABLE report_modes ADD COLUMN is_draw INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE report_player_units ADD COLUMN rating_before REAL;
+    ALTER TABLE report_player_units ADD COLUMN rating_after REAL;",
 ];
 
 /// 从接口取得的一份玩家资料，准备写入长期库。
@@ -334,6 +342,9 @@ impl Store {
             }
             if version == 17 {
                 crate::reports::backfill_combat_scores(conn)?;
+            }
+            if version == 18 {
+                crate::study::backfill(conn)?;
             }
             Ok(())
         })?;

@@ -23,6 +23,7 @@ use crate::postmatch::{self, MatchReportView};
 use crate::reports::{ReportTiming, ReportWorker};
 use crate::session::{Command, LOG_DIR_KEY, Parts, REMINDERS_KEY, SELF_ID_KEY, Session, UI_PREFIX};
 use crate::snapshot::Snapshot;
+use crate::{CareerSummary, MatchJournal, StudyFilter, StudyPage, StudyRow};
 
 /// 启动失败的原因。
 #[derive(Debug, thiserror::Error)]
@@ -200,6 +201,7 @@ pub struct Engine {
     store_path: PathBuf,
     log_index: Arc<Mutex<crate::match_files::LogIndex>>,
     replay_availability: Arc<crate::replay::ReplayAvailability>,
+    study: Arc<Mutex<crate::study::StudyReader>>,
     log_zone: LogZone,
     /// 战后归档任务。
     reports: JoinHandle<()>,
@@ -366,6 +368,9 @@ impl Engine {
         let reader = Arc::new(Mutex::new(Store::open(&config.store_path)?));
         let foreground = Arc::new(Mutex::new(Store::open_read_only(&config.store_path)?));
 
+        let study = Arc::new(Mutex::new(crate::study::StudyReader::open(
+            &config.store_path,
+        )?));
         let session = Session::new(Parts {
             config,
             clock: Arc::clone(&clock),
@@ -416,6 +421,7 @@ impl Engine {
             strength_feeds,
             fight_searches: Mutex::default(),
             replay_availability: Arc::default(),
+            study,
             archive_events: report_tx,
             report_notify,
             reader,
@@ -966,6 +972,72 @@ impl Engine {
             skipped: total - saved - reused,
             failure,
         })
+    }
+
+    // 只读连接单独串行填充索引；释放锁后再运行聚合与本地回放核实。
+    async fn read_study<T: Send + 'static>(
+        &self,
+        filter: StudyFilter,
+        query: impl FnOnce(&crate::study::StudyIndex, &StudyFilter, &dyn Fn(MatchId) -> bool) -> T
+        + Send
+        + 'static,
+    ) -> Result<T, CommandError> {
+        let reader = Arc::clone(&self.study);
+        let replay = Arc::clone(&self.replay_availability);
+        let cache = self.store_path.with_file_name("replays");
+        tokio::task::spawn_blocking(move || {
+            let index = reader
+                .lock()
+                .map_err(|_| CommandError::Rejected("战绩读取连接不可用".into()))?
+                .load(&filter)
+                .map_err(|e| CommandError::Rejected(e.to_string()))?;
+            let game = crate::replay::game_dir();
+            let probe = replay.batch(&cache, game.as_deref());
+            Ok(query(&index, &filter, &probe))
+        })
+        .await
+        .map_err(|e| CommandError::Rejected(e.to_string()))?
+    }
+
+    pub async fn study_page(
+        &self,
+        filter: StudyFilter,
+        limit: u32,
+        offset: u32,
+    ) -> Result<StudyPage, CommandError> {
+        self.read_study(filter, move |index, f, probe| {
+            index.page(f, limit, offset, probe)
+        })
+        .await
+    }
+
+    pub async fn study_export(&self, filter: StudyFilter) -> Result<Vec<StudyRow>, CommandError> {
+        self.read_study(filter, |index, f, probe| index.export(f, probe))
+            .await
+    }
+
+    pub async fn career_summary(&self, filter: StudyFilter) -> Result<CareerSummary, CommandError> {
+        self.read_study(filter.career(), |index, f, probe| index.summary(f, probe))
+            .await
+    }
+
+    pub async fn match_journal(&self, id: MatchId) -> Result<MatchJournal, CommandError> {
+        Self::read_on(&self.foreground, move |db| {
+            db.match_journal(id).map_err(|e| e.to_string())
+        })
+        .await
+    }
+
+    pub async fn save_match_journal(
+        &self,
+        id: MatchId,
+        journal: MatchJournal,
+    ) -> Result<MatchJournal, CommandError> {
+        self.read(move |db| {
+            db.save_match_journal(id, journal)
+                .map_err(|e| e.to_string())
+        })
+        .await
     }
 
     /// 比赛记录，新的在前，带战报状态。

@@ -17,6 +17,7 @@ mod db;
 mod error;
 mod reports;
 mod store;
+pub mod study;
 
 pub use api_requests::{ApiRequestCounts, ApiRequestStore};
 pub use archive::{CoPlayer, EncounterRow, Note, PlayerHit, Relation};

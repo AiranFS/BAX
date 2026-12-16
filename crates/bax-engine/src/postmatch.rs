@@ -6,6 +6,7 @@ use bax_batrace::model::MatchInfo;
 use bax_core::report::{self, MatchAnalysis, PlayerInput, ReportInput, UnitInput};
 use bax_core::unit_catalog;
 use bax_core::{MatchId, PlayerId, Team, Timestamp};
+use bax_store::study::merged_team;
 use bax_store::{ReportMeta, Store};
 use serde::Serialize;
 
@@ -257,6 +258,17 @@ pub(crate) fn load_view(
             }
         }
     }
+    let self_id = record.as_ref().and_then(|m| m.self_id);
+    let my_log_team = record.as_ref().and_then(|m| m.self_team).or_else(|| {
+        roster
+            .iter()
+            .find(|r| Some(r.player) == self_id)
+            .and_then(|r| r.team)
+    });
+    let my_report_team = info
+        .players()
+        .find(|(id, _)| Some(*id) == self_id)
+        .and_then(|(_, p)| p.team());
     let mut view = MatchReportView {
         is_draw: info.winner_team == Some(101) && info.victory_level == Some(40),
         match_id: id,
@@ -270,8 +282,8 @@ pub(crate) fn load_view(
         analysis: None,
         supply: Vec::new(),
         map: record.as_ref().and_then(|m| m.map.clone()),
-        self_id: record.as_ref().and_then(|m| m.self_id),
-        self_team: record.as_ref().and_then(|m| m.self_team),
+        self_id,
+        self_team: merged_team(my_log_team, my_report_team),
         fetched_at: stored.fetched_at,
     };
     if !matches!(mode, crate::MatchMode::Ranked | crate::MatchMode::Custom) {
@@ -324,13 +336,11 @@ pub(crate) fn load_view(
                     .filter(|&at| match_end.is_none_or(|end| at <= end));
             }
         }
-        if let Some(team) = roster
+        let logged = roster
             .iter()
             .find(|r| r.player == p.id)
-            .and_then(|r| r.team)
-        {
-            p.team = Some(team);
-        }
+            .and_then(|r| r.team);
+        p.team = merged_team(logged, p.team);
     }
     input.players.retain(|p| p.team != Some(Team::Spectators));
     if mode == crate::MatchMode::Ranked {

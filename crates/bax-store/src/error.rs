@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
+    #[error("比赛笔记已更新，请重新读取后再保存")]
+    JournalConflict,
     #[error("数据库操作失败：{0}")]
     Sqlite(#[from] rusqlite::Error),
     #[error("无法访问 {path}：{source}")]
