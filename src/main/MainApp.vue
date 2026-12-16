@@ -91,9 +91,10 @@ const apiLine = computed(() => {
           <span class="mast-rule"></span>
           <span class="mast-scale">IRONBOW<span>−40°C</span><span>+150°C</span></span>
         </header>
+        <!-- v-else 会生成固定分支键；缓存必须按页签区分，避免档案和提醒共用实例。 -->
         <KeepAlive include="PlayersPanel,RemindersPanel">
           <SettingsPanel v-if="tab === 'settings'" ref="settings" @guide="guide?.open('manual')" />
-          <component v-else :is="panels[tab]" />
+          <component v-else :is="panels[tab]" :key="tab" />
         </KeepAlive>
       </div>
     </main>
