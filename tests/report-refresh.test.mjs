@@ -160,6 +160,36 @@ test('opening a player refreshes missing or day-old data once and keeps manual r
   } finally { app.unmount(); }
 });
 
+test('large co-player lists keep every row in order, clamp after refresh and reset on player changes', async () => {
+  const player = ref(101);
+  const peers = Array.from({ length: 5003 }, (_, i) => ({ id: 9000 - i, name: null, games: 3 }));
+  let count = peers.length;
+  const panel = component('PlayerDetailView', {
+    useSnapshot: () => shallowRef(snapshotData()),
+    commands: { playerDetail: async () => ({ profile: {}, fetchedAt: Date.now(), coPlayers: peers.slice(0, count) }) },
+  }, { '../shared/useNow': { useNow: () => ref(0) } });
+  const app = renderer.createApp({ render: () => h(panel, { id: player.value }) });
+  app.mount({});
+  try {
+    await flush();
+    const state = app._instance.subTree.component.setupState;
+    assert.ok(state.visibleCoPlayers?.length >= 30 && state.visibleCoPlayers.length <= 100, 'render only the first few dozen rows');
+    const ids = [];
+    for (let page = 1; page <= state.coPlayerPages; page++) {
+      state.coPlayerPage = page;
+      ids.push(...state.visibleCoPlayers.map(p => p.id));
+    }
+    assert.deepEqual(ids, peers.map(p => p.id));
+    count = 105;
+    await state.load();
+    await flush();
+    assert.equal(state.visibleCoPlayers.at(-1).id, peers[104].id);
+    player.value = 102;
+    await flush();
+    assert.equal(state.visibleCoPlayers[0].id, peers[0].id);
+  } finally { app.unmount(); }
+});
+
 test('profile reloads coalesce and ignore reports for other players and pending-only updates', async () => {
   const snapshot = shallowRef(snapshotData());
   let loads = 0;

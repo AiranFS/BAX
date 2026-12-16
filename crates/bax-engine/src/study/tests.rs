@@ -424,6 +424,58 @@ fn study_reuses_rosters_across_ui_writes_journal_edits_and_scope_switches() -> b
 }
 
 #[test]
+fn study_new_profiles_only_refresh_games_where_the_player_appears() -> bax_store::Result<()> {
+    let temp = tempfile::tempdir().expect("temp");
+    let path = temp.path().join("names.db");
+    let mut db = Store::open(&path)?;
+    db.set_setting("self.playerId", &PlayerId(31))?;
+    local(&mut db, 1, Some(31), Team::Alpha)?;
+    remote(&mut db, 2, Some(t(2)), Some(Team::Alpha))?;
+    let mut reader = StudyReader::open(&path)?;
+    let mine = StudyFilter::default().career();
+    let named = |name: &str| StudyFilter {
+        query: Some(name.into()),
+        ..mine.clone()
+    };
+    let before = reader.load(&mine)?;
+    assert_eq!(before.records.len(), 2);
+    assert_eq!(before.records[0].row.match_id, MatchId(1));
+    db.save_viewed_player(PlayerId(900), "Unrelated", None, None, t(3))?;
+    let unrelated = reader.load(&mine)?;
+    assert!(unrelated.export(&named("Unrelated"), never).is_empty());
+    assert!(Arc::ptr_eq(&unrelated, &before), "无交集的玩家不应重建战绩");
+
+    let mut profile = bax_store::ProfileUpdate {
+        id: PlayerId(53),
+        name: Some("Sunbeam".into()),
+        steam_id: None,
+        level: None,
+        rating: None,
+        rank: None,
+        rating_games: None,
+        raw_json: "{}".into(),
+    };
+    db.save_profile(&profile, t(4))?;
+    let first = reader.load(&mine)?;
+    assert_eq!(
+        first.export(&named("sunbeam"), never)[0].match_id,
+        MatchId(2)
+    );
+    assert!(Arc::ptr_eq(&first.records[0], &before.records[0]));
+    profile.name = Some("Breeze".into());
+    db.save_profile(&profile, t(5))?;
+    let renamed = reader.load(&mine)?;
+    assert!(renamed.export(&named("sunbeam"), never).is_empty());
+    assert_eq!(renamed.export(&named("breeze"), never).len(), 1);
+    assert_eq!(renamed.export(&named("ford"), never).len(), 1);
+    assert_eq!(first.export(&named("sunbeam"), never).len(), 1);
+    assert!(Arc::ptr_eq(&renamed.records[0], &before.records[0]));
+    db.save_profile(&profile, t(6))?;
+    assert!(Arc::ptr_eq(&reader.load(&mine)?, &renamed));
+    Ok(())
+}
+
+#[test]
 fn study_refreshes_names_matches_queue_roster_reports_and_account_across_connections()
 -> bax_store::Result<()> {
     let temp = tempfile::tempdir().expect("temp");

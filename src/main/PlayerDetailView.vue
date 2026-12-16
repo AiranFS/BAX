@@ -37,7 +37,18 @@ const fights = shallowRef<PlayerFight[]>([]);
 const averages = computed(() => playerAverages(fights.value));
 const preferenceSections = computed(() => unitPreferenceSections(fights.value));
 const now = useNow(60_000);
-const detail = ref<PlayerDetail | null>(null);
+const detail = shallowRef<PlayerDetail | null>(null);
+const coPlayerPageSize = 50;
+const coPlayerPage = ref(1);
+const coPlayers = computed(() => detail.value?.coPlayers ?? []);
+const coPlayerPages = computed(() => Math.ceil(coPlayers.value.length / coPlayerPageSize));
+const visibleCoPlayers = computed(() => {
+  const start = (coPlayerPage.value - 1) * coPlayerPageSize;
+  return coPlayers.value.slice(start, start + coPlayerPageSize);
+});
+watch(coPlayerPages, pages => {
+  if (coPlayerPage.value > pages) coPlayerPage.value = Math.max(1, pages);
+});
 const loading = ref(false);
 const missing = ref(false);
 const failure = ref<string | null>(null);
@@ -91,6 +102,7 @@ async function load() {
 watch(() => props.id, () => {
   noteMessage.value = null;
   detail.value = null;
+  coPlayerPage.value = 1;
   missing.value = false;
   fights.value = [];
   archiveReady.value = false;
@@ -331,14 +343,27 @@ async function refresh(id: number, manual = true) {
 
       <div class="archive-summary">
         <section>
-          <h3>{{ tr("同场玩家") }}</h3>
-          <ul v-if="detail.coPlayers.length" class="co-players">
-            <li v-for="player in detail.coPlayers" :key="player.id">
+          <h3>{{ tr("同场玩家") }} <span v-if="coPlayerPages > 1" class="num">{{ coPlayers.length }}</span></h3>
+          <ul v-if="coPlayers.length" :key="coPlayerPage" class="co-players">
+            <li v-for="player in visibleCoPlayers" :key="player.id">
               <a :href="`?tab=players&player=${player.id}`" @click.exact.prevent="openPlayer(player.id)">{{ player.name ?? `ID ${player.id}` }}</a>
               <span class="num">{{ tr("{0} 场", player.games) }}</span>
             </li>
           </ul>
           <p v-else class="hint">{{ tr("收录的对局中，暂无同场两次及以上的玩家。") }}</p>
+          <div v-if="coPlayerPages > 1" class="co-pages">
+            <button type="button" :disabled="coPlayerPage === 1" :aria-label="tr('上一页')" :title="tr('上一页')" @click="coPlayerPage--">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5" /></svg>
+            </button>
+            <select v-model.number="coPlayerPage" class="num" :aria-label="tr('同场玩家分页')">
+              <option v-for="page in coPlayerPages" :key="page" :value="page">
+                {{ (page - 1) * coPlayerPageSize + 1 }}–{{ Math.min(page * coPlayerPageSize, coPlayers.length) }}
+              </option>
+            </select>
+            <button type="button" :disabled="coPlayerPage === coPlayerPages" :aria-label="tr('下一页')" :title="tr('下一页')" @click="coPlayerPage++">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg>
+            </button>
+          </div>
         </section>
         <section id="elo-history"><h3>{{ tr("ELO 变化") }}</h3><Sparkline :key="id" :matches="detail.matchRatings ?? []" :history="detail.history" /></section>
       </div>
@@ -398,7 +423,13 @@ async function refresh(id: number, manual = true) {
 .co-players li { display:flex; align-items:baseline; justify-content:space-between; gap:8px; padding:4px 2px; }
 .co-players a { overflow-wrap:anywhere; color:var(--bax-link); }
 .co-players .num { flex:none; color:var(--bax-muted); }
+.co-pages { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:6px; margin-top:8px; }
+.co-pages button { display:grid; place-items:center; padding:5px; }
+.co-pages svg { width:1.15em; height:1.15em; stroke:currentColor; fill:none; stroke-width:1.5; }
+.co-pages select { color-scheme:var(--bax-color-scheme); color:var(--bax-fg); background:var(--bax-surface-2); border:1px solid var(--bax-border); border-radius:var(--bax-radius-xs); font:inherit; font-variant-numeric:tabular-nums; text-align:center; min-width:0; }
+.co-pages :focus-visible, .co-players a:focus-visible { outline:2px solid var(--bax-accent); outline-offset:1px; }
 @container (max-width:520px) { .archive-summary { grid-template-columns:minmax(0,1fr); } }
+@container (max-width:38em) { .archive-summary:has(.co-pages) { grid-template-columns:minmax(0,1fr); } }
 .overview {display:grid;grid-template-columns:minmax(185px,1fr) minmax(0,2fr);align-items:start;gap:16px;margin:20px 0 8px;}
 .radars {min-width:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 16px;}
 .sample-warning {grid-column:1/-1;text-align:center;margin:0;font-size:calc(12px * var(--bax-font-scale));line-height:1.45;color:var(--bax-caution);}

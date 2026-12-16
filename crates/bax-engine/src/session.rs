@@ -714,6 +714,13 @@ impl Session {
             .current()
             .and_then(|m| m.self_id)
             .or(self.self_hint);
+        let encounters = self.store.encounters(id, None)?;
+        // 两个查询的筛选条件相同。总数为零时，省去对本人全部日志的第二次扫描。
+        let matches = if encounters.total == 0 {
+            Vec::new()
+        } else {
+            self.store.encounter_list(id, DETAIL_MATCH_LIMIT)?
+        };
         Ok(Some(PlayerDetail {
             id,
             name: record.as_ref().and_then(|r| r.name.clone()).or(report_name),
@@ -730,11 +737,11 @@ impl Session {
             first_seen_at: record.as_ref().and_then(|r| r.first_seen_at),
             last_seen_at: record.as_ref().and_then(|r| r.last_seen_at),
             note,
-            encounters: self.store.encounters(id, None)?,
+            encounters,
             co_players: self.store.co_players(id)?,
             history: self.store.rating_history(id)?,
             match_ratings: self.store.match_ratings(id)?,
-            matches: self.store.encounter_list(id, DETAIL_MATCH_LIMIT)?,
+            matches,
             is_self: self_id == Some(id),
             is_favorite: self.store.is_player_favorite(id)?,
         }))

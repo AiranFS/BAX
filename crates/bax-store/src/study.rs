@@ -257,6 +257,149 @@ mod tests {
     }
 
     #[test]
+    fn study_ranked_mode_lookup_does_not_walk_each_logged_player() -> crate::Result<()> {
+        let db = Store::open_in_memory()?;
+        db.conn.execute_batch(
+            "INSERT INTO matches(id,discovered_at,phase) VALUES (1,1,'ended');
+             INSERT INTO match_reports(match_id,raw,fetched_at) VALUES(1,'{}',1);
+             INSERT INTO report_modes(match_id,raw_mode) VALUES(1,'ranked');",
+        )?;
+        let steps = || -> crate::Result<i32> {
+            let mut stmt = db
+                .conn
+                .prepare("SELECT mode FROM classified_reports WHERE match_id=1")?;
+            let mode: String = stmt.query_row([], |r| r.get(0))?;
+            assert_eq!(mode, "ranked");
+            Ok(stmt.get_status(rusqlite::StatementStatus::VmStep))
+        };
+        let empty = steps()?;
+        db.conn.execute_batch(
+            "WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM ids WHERE n<10)
+             INSERT INTO match_players SELECT 1,n,n,'alpha','Log' FROM ids;",
+        )?;
+        assert_eq!(steps()?, empty);
+        db.conn.execute(
+            "UPDATE match_players SET team='spectators' WHERE player_id=9",
+            [],
+        )?;
+        assert_eq!(db.report_mode(MatchId(1))?, Some(crate::MatchMode::Custom));
+        Ok(())
+    }
+
+    #[test]
+    fn study_v17_preserves_missing_zero_and_invalid_ratings() -> crate::Result<()> {
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().join("partial.db");
+        {
+            let old = db::open(Some(&path), &MIGRATIONS[..17], false)?;
+            for (id, raw) in [
+                (
+                    1,
+                    r#"{"matchInfo":{"Data":{"31":{"OldRating":0,"NewRating":0}}}}"#,
+                ),
+                (
+                    2,
+                    r#"{"matchInfo":{"Data":{"slot":{"Id":31,"NewRating":99.5}}}}"#,
+                ),
+                (
+                    3,
+                    r#"{"matchInfo":{"Data":{"31":{"OldRating":"99","NewRating":null}}}}"#,
+                ),
+                (4, r#"{"matchInfo":{}}"#),
+                (5, r#"{"matchInfo":{"Data":broken"#),
+            ] {
+                old.execute(
+                    "INSERT INTO match_reports(match_id,raw,fetched_at) VALUES (?1,?2,1)",
+                    params![id, raw],
+                )?;
+                old.execute("INSERT INTO report_modes VALUES (?1,'ranked')", [id])?;
+                old.execute("INSERT INTO report_player_units(match_id,player_id,team_id,unit_ids) VALUES (?1,31,0,'[]')",[id])?;
+            }
+        }
+        let db = Store::open(&path)?;
+        let points = db.match_ratings(PlayerId(31))?;
+        assert_eq!(
+            points
+                .iter()
+                .map(|p| (p.before, p.after))
+                .collect::<Vec<_>>(),
+            [
+                (Some(0.), Some(0.)),
+                (None, Some(99.5)),
+                (None, None),
+                (None, None),
+                (None, None)
+            ]
+        );
+        assert!(db::backup_path(&path, 17).is_file());
+        assert_eq!(
+            db.report(MatchId(5))?.expect("保留原文").raw,
+            r#"{"matchInfo":{"Data":broken"#
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn study_v19_name_changes_follow_log_and_report_membership() -> crate::Result<()> {
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().join("names.db");
+        {
+            let old = db::open(Some(&path), &MIGRATIONS[..19], false)?;
+            install_tracking(&old)?;
+            old.execute_batch(
+                "INSERT INTO matches(id,discovered_at,phase,self_id) VALUES(1,1,'ended',31),(2,2,'ended',31),(3,3,'ended',31);
+                 INSERT INTO match_players VALUES(1,42,0,'alpha','Log'),(2,53,0,'alpha','Other');
+                 INSERT INTO match_reports(match_id,raw,fetched_at) VALUES(3,'{}',1);
+                 INSERT INTO report_player_units(match_id,player_id,unit_ids,report_name) VALUES(3,42,'[]','Report');"
+            )?;
+        }
+        let mut writer = Store::open(&path)?;
+        let reader = Store::open_read_only(&path)?;
+        let before = reader.study_refresh(None, None)?;
+        writer.save_viewed_player(PlayerId(42), "First", None, None, Timestamp::from_secs(1))?;
+        let first = reader.study_refresh(None, before.cursor)?;
+        assert_eq!(first.changed, Some([MatchId(1), MatchId(3)].into()));
+        assert!(db::backup_path(&path, 19).is_file());
+        // id 是 rowid 的别名。仅通过 UPDATE OF id 检查列名会遗漏这种主键变化。
+        writer
+            .conn
+            .execute("UPDATE players SET rowid=53 WHERE id=42", [])?;
+        let moved = reader.study_refresh(None, first.cursor)?;
+        assert_eq!(
+            moved.changed,
+            Some([MatchId(1), MatchId(2), MatchId(3)].into())
+        );
+        assert!(
+            moved
+                .games
+                .iter()
+                .all(|g| g.members[0].aliases.iter().any(|n| n == "First") == (g.id == MatchId(2)))
+        );
+        writer.conn.execute("DELETE FROM players WHERE id=53", [])?;
+        let deleted = reader.study_refresh(None, moved.cursor)?;
+        assert_eq!(deleted.changed, Some([MatchId(2)].into()));
+        assert!(deleted.games[0].members[0].aliases.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn study_name_change_beyond_the_window_refreshes_every_match() -> crate::Result<()> {
+        let db = Store::open_in_memory()?;
+        db.conn.execute_batch(
+            "WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM ids WHERE n<500)
+             INSERT INTO matches(id, discovered_at, phase, self_id) SELECT n,n,'ended',31 FROM ids;
+             INSERT INTO match_players SELECT id,42,0,'alpha','Log' FROM matches;",
+        )?;
+        let before = db.study_refresh(None, None)?;
+        db.save_player_identity(PlayerId(42), "New", None, None)?;
+        let after = db.study_refresh(None, before.cursor)?;
+        assert!(after.changed.is_none());
+        assert_eq!(after.games.len(), 500);
+        assert!(after.games.iter().all(|g| g.members[0].aliases == ["New"]));
+        Ok(())
+    }
+
+    #[test]
     fn study_v17_projects_each_players_ratings_in_one_scan() -> crate::Result<()> {
         let dir = tempfile::tempdir().expect("temp");
         let path = dir.path().join("multi.db");

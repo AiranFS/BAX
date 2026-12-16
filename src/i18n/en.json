@@ -305,6 +305,7 @@
   "{0}：{1} 场": "{0} · Matches: {1}",
   "暂无可识别的多人战报。": "No recognized multiplayer reports.",
   "同场玩家": "Players encountered",
+  "同场玩家分页": "Players encountered: range",
   "收录的对局中，暂无同场两次及以上的玩家。": "No player appears twice in the recorded matches.",
   "ELO 变化": "ELO change",
   "玩家评级": "Player rating",
