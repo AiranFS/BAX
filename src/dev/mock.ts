@@ -4,6 +4,9 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import type { JsonValue } from "../shared/bindings/serde_json/JsonValue";
 
+import { createStudyDemo } from "./study";
+import type { StudyFilter } from "../shared/bindings/StudyFilter";
+import type { MatchJournal } from "../shared/bindings/MatchJournal";
 import type { PlayerFight } from "../shared/bindings/PlayerFight";
 import type { MatchReplay } from "../shared/bindings/MatchReplay";
 import type { StrengthRating } from "../shared/bindings/StrengthRating";
@@ -307,6 +310,7 @@ export function installMock(options: { locked?: boolean; collapsed?: boolean; pl
     fixtureSnapshot.archive = { pending: 0, lastArchived: null, seq: 0, recentReports: [], reportSeq: 0, contextSeq: 0, resetSeq: 0, playerRevisions: {} };
     fixtureSnapshot.alert = null;
   }
+  const study = createStudyDemo(params, id => replayFiles.has(id) || params.has("localReplay") && !!fixtureReport(id));
   const previewLogDir = fixtureSnapshot.log.dir;
   if (params.has("missingLog")) {
     fixtureSnapshot.current = null;
@@ -727,6 +731,15 @@ export function installMock(options: { locked?: boolean; collapsed?: boolean; pl
         return { ...detail, firstSeenAt: null, lastSeenAt: null, logName: null,
           fetchedAt: at ?? null, profile: at == null ? null : detail.profile };
       }
+      case "study_page": {
+        const { filter, limit, offset } = args as { filter: Partial<StudyFilter>; limit: number; offset: number };
+        return study.page(filter, limit, offset);
+      }
+      case "match_journal": return study.read((args as { id: number }).id);
+      case "save_match_journal": {
+        const { id, journal } = args as { id: number; journal: MatchJournal };
+        return study.save(id, journal);
+      }
       case "match_history": {
         const { query = "", player, limit = 100, offset = 0 } = args as { query?: string; player?: number; limit?: number; offset?: number };
         const q = query.trim().toLowerCase();
@@ -787,6 +800,11 @@ export function installMock(options: { locked?: boolean; collapsed?: boolean; pl
         return null;
       case "match_report": {
         const report = fixtureReport(Number((args as { id?: number } | undefined)?.id));
+        if (report && !fixtureHistory.some(r => r.matchId === report.matchId)) {
+          report.selfId = null;
+          report.selfTeam = null;
+          report.map = null;
+        }
         if (report && reportMode !== "ranked") {
           report.mode = reportMode;
           if (reportMode === "pve") {

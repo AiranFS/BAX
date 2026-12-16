@@ -6,7 +6,7 @@ import { unitName } from "./unit-labels";
 import type { EChartsCoreOption } from "echarts/core";
 import { computed, ref, useId, watch } from "vue";
 
-import type { HistoryRow } from "../shared/bindings/HistoryRow";
+import type { StudyRow } from "../shared/bindings/StudyRow";
 import type { MatchReportView } from "../shared/bindings/MatchReportView";
 import MatchTeamOverview from "./MatchTeamOverview.vue";
 import PlayerClassBars, { type ClassBarRow } from "./PlayerClassBars.vue";
@@ -41,7 +41,7 @@ import ReplayUnitList from "./ReplayUnitList.vue";
 import { replayPlayerName, useMatchReplay } from "./useMatchReplay";
 
 const showProfiles = ref(false);
-const props = defineProps<{ id: number; perspectiveId?: number; previewMap?: string | null; row?: HistoryRow | null }>();
+const props = defineProps<{ id: number; perspectiveId?: number; previewMap?: string | null; row?: StudyRow | null }>();
 const emit = defineEmits<{ requested: [] }>();
 
 const snapshot = useSnapshot();
@@ -69,10 +69,10 @@ function toggleReplayPlayer(id: number) {
   else replayExpanded.value.add(id);
 }
 
-let loadRevision = 0;
+let loadRevision = 0, requestRevision = 0;
 async function load(refreshDestructions = true) {
   const revision = ++loadRevision;
-  if (isCancelled()) { view.value = null; loading.value = false; return; }
+  if (isCancelled()) { view.value = null; failure.value = null; loading.value = false; return; }
   const id = props.id;
   if (refreshDestructions) void loadDestructions();
   loading.value = true;
@@ -97,6 +97,8 @@ watch(
   ([id, state, , context], [oldId, oldState, oldSeq, oldContext]) => {
     // 重返比赛记录时，左侧列表晚于选中 ID 到达；补齐列表元数据无需重新解码回放。
     if (oldId !== id || (state === "cancelled") !== (oldState === "cancelled")) {
+      ++requestRevision;
+      requesting.value = false;
       view.value = null;
       expanded.value = null;
       selectedRange.value = null;
@@ -119,25 +121,31 @@ watch(archivedReplay, (file) => {
 });
 
 async function requestNow() {
-  if (props.row?.report.state === "cancelled") return;
+  if (isCancelled() || requesting.value) return;
+  const request = ++requestRevision;
   requesting.value = true;
+  failure.value = null;
   try {
     await commands.fetchReport(props.id);
-    emit("requested");
+    if (request === requestRevision) emit("requested");
   } catch (error) {
-    failure.value = errorText(error);
+    if (request === requestRevision) failure.value = errorText(error);
   } finally {
-    requesting.value = false;
+    if (request === requestRevision) requesting.value = false;
   }
 }
 
 // ------------------------------------------------------------ 队伍与颜色
 
-const localId = computed(() => view.value?.selfId ?? snapshot.value?.selfId ?? null);
+// 历史行已按所选账号还原归档视角；玩家档案预览则以指定观察者为准。
+const reportMap = computed(() => props.previewMap ?? props.row?.map ?? view.value?.map ?? null);
+const localId = computed(() => props.row ? props.row.selfId : view.value?.selfId ?? snapshot.value?.selfId ?? null);
 function teamOf(id: number | null) {
   return view.value?.analysis?.players.find(p => p.id === id)?.team ?? null;
 }
-const selfTeam = computed(() => props.perspectiveId != null ? teamOf(props.perspectiveId) : teamOf(localId.value) ?? view.value?.selfTeam ?? null);
+const selfTeam = computed(() => props.perspectiveId != null
+  ? teamOf(props.perspectiveId)
+  : props.row?.selfTeam ?? teamOf(localId.value) ?? view.value?.selfTeam ?? null);
 
 /** 本方在前。 */
 const teamOrder = computed<Team[]>(() => (selfTeam.value === "bravo" ? ["bravo", "alpha"] : ["alpha", "bravo"]));
@@ -171,11 +179,11 @@ const scoreboard = computed(() => players.value
   .sort((a, b) => (b.destructionScore ?? -1) - (a.destructionScore ?? -1)));
 
 const replayPalette = computed(() => reportPalette(players.value, localId.value,
-  teamOf(localId.value) ?? selfTeam.value, customEnabled.value ? palette.value : null, { alpha: teamColor("alpha"), bravo: teamColor("bravo") }));
+  props.row?.selfTeam ?? teamOf(localId.value) ?? selfTeam.value, customEnabled.value ? palette.value : null, { alpha: teamColor("alpha"), bravo: teamColor("bravo") }));
 const playerColors = computed(() => replayPalette.value.stylesFor(players.value));
 const replayObserver = computed(() => props.perspectiveId ?? localId.value);
 function playReplay() {
-  openReplay({ id: props.id, observer: replayObserver.value, selfId: localId.value, team: selfTeam.value,
+  openReplay({ id: props.id, map: reportMap.value, observer: replayObserver.value, selfId: localId.value, team: selfTeam.value,
     roster: players.value.map(({ id, team }) => ({ id, team })) });
 }
 function playerColor(id: number): string {
@@ -310,7 +318,7 @@ const compositionRows = computed<ClassBarRow[]>(() => {
   }));
 });
 
-function pendingText(row: HistoryRow | null | undefined): string {
+function pendingText(row: StudyRow | null | undefined): string {
   const r = row?.report;
   if (!r) return tr("还没有这场比赛的战报。");
   switch (r.state) {
@@ -328,9 +336,9 @@ function pendingText(row: HistoryRow | null | undefined): string {
 
 <template>
   <section class="card report">
-    <div class="row head">
-      <h2>{{ mapLabel(previewMap ?? view?.map ?? row?.map ?? "") || (view?.analysis?.mapId != null ? tr("地图 #{0}", view.analysis.mapId) : tr("战报")) }}</h2>
-      <span class="hint num">{{ tr("对局 ID {0}", id) }}</span>
+    <div class="row head" :class="{ 'with-actions': $slots.actions }">
+      <h2>{{ mapLabel(reportMap ?? "") || (view?.analysis?.mapId != null ? tr("地图 #{0}", view.analysis.mapId) : tr("战报")) }}</h2>
+      <slot name="actions"><span class="hint num">{{ tr("对局 ID {0}", id) }}</span></slot>
       <HistoryLogToolbar :match-id="id" :player-preview="perspectiveId != null" :cancelled="row?.report.state === 'cancelled'" />
     </div>
     <p v-if="failure" class="error">{{ failure }}</p>
@@ -340,10 +348,11 @@ function pendingText(row: HistoryRow | null | undefined): string {
     <template v-else-if="view?.analysis">
       <div class="row head">
         <span class="hint">{{ matchModeNames[view.mode] }} · {{ view.analysis.teams[0]?.players ?? 0 }} v {{ view.analysis.teams[1]?.players ?? 0 }}<template v-if="view.mode === 'custom'"> {{ tr("· 不计入玩家统计") }}</template></span>
-        <MatchTag v-if="view.isDraw" kind="draw" />
+        <MatchTag v-if="perspectiveId == null && row?.selfTeam === 'spectators'" kind="spectator" />
+        <MatchTag v-else-if="view.isDraw" kind="draw" />
         <span v-else-if="result" class="result" :class="result === tr('胜') ? 'win' : 'loss'">{{ result }}</span>
         <span class="hint">
-          {{ tr("{0} · 时长 {1}", date(view.analysis.startTime), view.analysis.durationSecs != null ? mmss(view.analysis.durationSecs * 1000) : "–") }}
+          {{ tr("{0} · 时长 {1}", date(view.analysis.startTime ?? row?.at), view.analysis.durationSecs != null ? mmss(view.analysis.durationSecs * 1000) : "–") }}
         </span>
       </div>
       <p v-if="view.spectators.length" class="hint">{{ tr("旁观者 {0} 人：", view.spectators.length) }}<template v-for="(p, i) in view.spectators" :key="p.id"><span v-if="i">{{ tr("、") }}</span><a class="name" href="#" @click.prevent="openPlayer(p.id)">{{ p.name ?? `ID ${p.id}` }}</a></template></p>
@@ -583,7 +592,9 @@ function pendingText(row: HistoryRow | null | undefined): string {
   .teams { grid-template-columns: 1fr !important; }
 }
 
+.head.with-actions :deep(.trigger) { margin-inline-start: 0; }
 .head h2 {
+  overflow-wrap: anywhere;
   margin: 0;
 }
 

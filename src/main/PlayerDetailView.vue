@@ -11,7 +11,7 @@ import type { PlayerFight } from "../shared/bindings/PlayerFight";
 import { playerAverages, combatAxes, preferenceAxes, unitPreferenceSections } from "../shared/player-analysis";
 import { playerArchiveRevision } from "../shared/player-archive";
 import { profileRefreshes, refreshProfile, syncFights } from "./player-fight-sync";
-import { goBack, openPlayer, openPlayerPreview, playerPreview as preview } from "./navigation";
+import { goBack, openPlayer, openPlayerHistory, openPlayerPreview, playerPreview as preview } from "./navigation";
 import PlayerRadar from "../shared/PlayerRadar.vue";
 import PlayerUnitPreferences from "./PlayerUnitPreferences.vue";
 import PlayerFightArchive from "./PlayerFightArchive.vue";
@@ -257,6 +257,7 @@ async function refresh(id: number, manual = true) {
         <small v-if="detail?.firstSeenAt != null && archiveReady && !hasSyncedFights && !refreshing" class="hint first-sync">
           {{ tr("尚未查询近期战局，当前统计仅基于本地战报。") }}
         </small>
+        <button v-if="!detail?.isSelf" type="button" :title="tr('在比赛记录中查看包含这名玩家的对局')" @click="openPlayerHistory(id, title)">{{ tr("同场记录") }}</button>
         <button class="feature-action" :title="tr('刷新玩家资料和最近 20 场对局')" :disabled="refreshing" @click="refresh(id)">{{ refreshing ? tr("正在刷新…") : tr("刷新资料") }}</button>
       </div>
     </div>

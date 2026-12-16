@@ -23,7 +23,8 @@ function component(file, engine, extra = {}) {
   const script = compileScript(parse(source).descriptor, { id: file }).content;
   const compiled = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const exports = {};
-  const modules = { '../i18n/vue': i18n, '../shared/report-refresh': reportRefresh, '../shared/player-archive': loadTs('../src/shared/player-archive.ts'), ...extra };
+  const modules = { './study/filters': loadTs('../src/main/study/filters.ts'),
+    './study/journal': loadTs('../src/main/study/journal.ts'), '../i18n/vue': i18n, '../shared/report-refresh': reportRefresh, '../shared/player-archive': loadTs('../src/shared/player-archive.ts'), ...extra };
   const composable = { ReportView: 'useMatchReplay', HistoryPanel: 'useHistoryReplayStatus', PlayerDetailView: 'player-fight-sync', PlayerFightArchive: 'player-fight-sync' }[file];
   if (composable) {
     const replay = {};
@@ -227,12 +228,24 @@ test('recent reports retry independently while the archive is visible and respec
   } finally { app.unmount(); }
 });
 
+function historyNavigation(query = '', selectedMatch = ref(null)) {
+  const directMatch = ref(false);
+  return {
+    selectedMatch, selectMatch(id, direct) { selectedMatch.value = id; directMatch.value = direct; },
+    historyFilter: shallowRef({ query }), historyPlayer: ref(null), historyQuery: ref(query),
+    historyLimit: ref(100), historyPageSize: 100, historyScroll: ref(0), directMatch,
+  };
+}
+function studyPage(rows, total = rows.length) {
+  return { rows, total, totals: { total }, filter: {}, facets: {} };
+}
+
 test('history opens missing numeric IDs explicitly and keeps text and known matches local', async () => {
   for (const [term, local, expected] of [['Cypress',[],[]], ['0',[],[]], ['9007199254740992',[],[]], ['51',[{matchId:51,report:{state:'ready'}}],[]], [' 52 ',[],[52]]]) {
     const selectedMatch = ref(null), calls = [];
     const history = component('HistoryPanel', {useSnapshot:()=>shallowRef(snapshotData()),errorText:String,commands:{
-      matchHistory:async()=>local, lookupMatchReport:async id=>{calls.push(id);}
-    }},{'./navigation':{selectedMatch,selectMatch:id=>selectedMatch.value=id,historyPlayer:ref(null),historyQuery:ref(term),historyLimit:ref(100),historyPageSize:100}});
+      studyPage:async()=>studyPage(local), lookupMatchReport:async id=>{calls.push(id);}
+    }},{'./navigation':historyNavigation(term, selectedMatch)});
     const app=renderer.createApp(history); app.mount({});
     try {
       await flush(); const state=app._instance.setupState;
@@ -242,12 +255,67 @@ test('history opens missing numeric IDs explicitly and keeps text and known matc
   }
 });
 
+test('history changes invalidate delayed lookup and paging, even when a previous result resolves last', async () => {
+  const nav = historyNavigation('124');
+  const snapshot = shallowRef(snapshotData());
+  let open, older;
+  const history = component('HistoryPanel', { useSnapshot: () => snapshot, errorText: String, commands: {
+    studyPage: async filter => {
+      if (filter.query === '124') return studyPage([]);
+      if (filter.mode === 'ranked') await new Promise(r => { older = r; });
+      return studyPage([{ matchId: filter.mode === 'ranked' ? 11 : 22, report: { state: 'ready' } }], 321);
+    },
+    lookupMatchReport: () => new Promise(r => { open = r; }),
+  } }, { './navigation': nav });
+  const app = renderer.createApp(history); app.mount({});
+  try {
+    await flush();
+    const state = app._instance.setupState;
+    const pending = state.lookup();
+    nav.historyFilter.value = { mode: 'ranked' };
+    await nextTick();
+    const first = state.load();
+    nav.historyFilter.value = { mode: 'custom' };
+    await nextTick();
+    await state.load();
+    older(); open(); await first; await pending;
+    assert.equal(state.selectedRow.matchId, 22);
+    assert.equal(state.rows.length, 1);
+    assert.equal(state.page.totals.total, 321);
+    assert.equal(state.exhausted, false);
+  } finally { app.unmount(); }
+});
+
+test('history back restores the previous page count, including after a shorter filter', async () => {
+  const nav = historyNavigation();
+  const rows = Array.from({length: 207}, (_, i) => ({ matchId: i + 1, report: { state: 'ready' } }));
+  const history = component('HistoryPanel', { useSnapshot: () => shallowRef(snapshotData()), errorText: String, commands: {
+    studyPage: async (filter, limit, offset) => studyPage(rows.slice(offset, offset + limit), rows.length),
+  } }, { './navigation': nav });
+  const app = renderer.createApp(history); app.mount({});
+  try {
+    const state = app._instance.setupState;
+    await flush();
+    nav.historyLimit.value = 200;
+    nav.historyFilter.value = { outcome: 'draw' };
+    nav.selectedMatch.value = 143;
+    await nextTick(); await state.load();
+    assert.equal(state.selectedRow.matchId, 143);
+    assert.equal(state.rows.length, 200);
+    nav.selectedMatch.value = 4;
+    nav.historyLimit.value = 100;
+    await flush();
+    assert.equal(state.rows.length, 100);
+    assert.equal(state.selectedRow.matchId, 4);
+  } finally { app.unmount(); }
+});
+
 test('saving timeline height or receiving a profile snapshot does not reload match history', async () => {
   const snapshot = shallowRef(snapshotData());
   let loads = 0;
   const history = component('HistoryPanel', { useSnapshot: () => snapshot, commands: {
-    matchHistory: async () => { loads++; return [{ matchId: 123, report: { state: 'ready' } }]; },
-  } }, { './navigation': { selectedMatch: ref(null), historyPlayer: ref(null), historyQuery: ref(''), historyLimit: ref(100), historyPageSize: 100 } });
+    studyPage: async () => { loads++; return studyPage([{ matchId: 123, report: { state: 'ready' } }]); },
+  } }, { './navigation': historyNavigation() });
   const app = renderer.createApp(history);
   app.mount({});
   try {
@@ -264,6 +332,79 @@ test('saving timeline height or receiving a profile snapshot does not reload mat
     snapshot.value = { ...snapshot.value, current: { matchId: 456, phase: 'ended' } };
     await flush();
     assert.equal(loads, 3);
+  } finally { app.unmount(); }
+});
+
+test('study row or explicit player determines the report and observer even with stale report team and map', async () => {
+  const calls = [], perspective = ref(undefined);
+  const row = { matchId: 771, selfId: 313, selfTeam: 'bravo', map: 'Lake', report: { state: 'ready' } };
+  const report = component('ReportView', { useSnapshot: () => shallowRef({ ...snapshotData(), selfId: 994 }),
+    archivedReplay: shallowRef(null), errorText: String, commands: {
+      matchReport: async () => ({ selfId: 914, selfTeam: 'alpha', map: 'Other', analysis: { winner: 'bravo',
+        players: [{ id: 313, team: 'bravo', units: [] }, { id: 321, team: 'alpha', units: [] }] } }),
+      matchDestructions: async () => null, hasMatchReplay: async () => false,
+    } }, { './navigation': { openReplay: target => calls.push(target) },
+      './report-chart': { useReportPalette: () => ({ palette: ref({}), customEnabled: ref(false) }) },
+      '../shared/usePlayerValues': { usePlayerValues: () => ref({}) },
+      '../shared/usePlayerRatings': { usePlayerRatings: () => ref({}) } });
+  const app = renderer.createApp({ render: () => h(report, { id: 771, row, perspectiveId: perspective.value }) });
+  app.mount({});
+  try {
+    await flush();
+    const state = app._instance.subTree.component.setupState;
+    assert.equal(state.result, '胜');
+    state.playReplay();
+    perspective.value = 321;
+    await flush();
+    assert.equal(state.result, '负');
+    state.playReplay();
+    assert.deepEqual(calls.map(t => [t.id, t.selfId, t.observer, t.team, t.map]),
+      [[771, 313, 313, 'bravo', 'Lake'], [771, 313, 321, 'alpha', 'Lake']]);
+  } finally { app.unmount(); }
+});
+
+test('late manual report requests cannot overwrite the next report or disable its retry', async () => {
+  const id = ref(352);
+  let rejectOld;
+  const report = component('ReportView', {
+    useSnapshot: () => shallowRef(snapshotData()), archivedReplay: shallowRef(null), errorText: String, commands: {
+      matchReport: async () => null, matchDestructions: async () => null, hasMatchReplay: async () => false,
+      fetchReport: () => new Promise((_, reject) => { rejectOld = reject; }),
+    } }, { './report-chart': { useReportPalette: () => ({ palette: ref({}), customEnabled: ref(false) }) },
+      '../shared/usePlayerValues': { usePlayerValues: () => ref({}) },
+      '../shared/usePlayerRatings': { usePlayerRatings: () => ref({}) } });
+  const app = renderer.createApp({ render: () => h(report, { id: id.value }) });
+  app.mount({});
+  try {
+    await flush();
+    const state = app._instance.subTree.component.setupState;
+    const old = state.requestNow();
+    id.value = 353;
+    await flush();
+    assert.equal(state.requesting, false);
+    rejectOld('old failure'); await old;
+    assert.equal(state.failure, null);
+  } finally { app.unmount(); }
+});
+
+test('history uses scoped account metadata for a direct selection beyond the first page', async () => {
+  const nav = historyNavigation('', ref(777));
+  nav.historyFilter.value = { personal: true, accountId: 12, mode: 'ranked' };
+  nav.directMatch.value = true;
+  const rows = Array.from({length: 101}, (_, i) => ({ matchId: i + 1, report: { state: 'ready' } }));
+  const direct = { matchId: 777, report: { state: 'ready' }, selfTeam: 'alpha', selfId: 12 };
+  const history = component('HistoryPanel', { useSnapshot: () => shallowRef(snapshotData()), errorText: String, commands: {
+    studyPage: async (filter, limit) => ({ filter, rows: filter.query === '777' && filter.accountId === 12 ? [direct] : rows.slice(0, limit), total: 102 }),
+  } }, { './navigation': nav });
+  const app = renderer.createApp(history); app.mount({});
+  try {
+    await flush(); await flush();
+    const state = app._instance.setupState;
+    assert.equal(state.rows.length, 100);
+    assert.equal(state.reportRow.selfId, 12);
+    nav.selectMatch(2);
+    await flush();
+    assert.equal(state.reportRow.matchId, 2);
   } finally { app.unmount(); }
 });
 
@@ -531,13 +672,13 @@ test('history refresh keeps all requested pages when it overtakes an outstanding
   let hold = false;
   let release;
   const history = component('HistoryPanel', { useSnapshot: () => snapshot, archivedReplay, commands: {
-    matchHistory: async (limit, offset) => {
+    studyPage: async (filter, limit, offset) => {
       assert.ok(limit <= 500);
       const page = source.slice(offset, offset + limit);
       if (hold) { hold = false; await new Promise(resolve => { release = resolve; }); }
-      return page;
+      return studyPage(page, source.length);
     },
-  } }, { './navigation': { selectedMatch, historyPlayer: ref(null), historyQuery: ref(''), historyLimit: ref(100), historyPageSize: 100 } });
+  } }, { './navigation': historyNavigation('', selectedMatch) });
   const app = renderer.createApp(history);
   app.mount({});
   try {

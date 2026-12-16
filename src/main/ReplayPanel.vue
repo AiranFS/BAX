@@ -54,6 +54,12 @@ async function openFile(source: "file" | "download") {
   }
 }
 
+// 只补可读地图名；地图资源仍由回放自身的场景键 map 定位。
+const displayScene = computed(() => {
+  const target = selectedReplay.value, file = scene.value;
+  return target?.map && file?.match === target.id ? { ...file, mapName: target.map } : file;
+});
+
 const selfId = computed(() => selectedReplay.value?.selfId ?? snapshot.value?.selfId ?? null);
 const observer = computed(() => selectedReplay.value?.observer ?? selfId.value);
 const { customEnabled, palette } = useReportPalette();
@@ -94,7 +100,7 @@ const mapPalette = computed(() => {
     </header>
     <p v-if="busy" role="status" class="hint">{{ busy }}</p>
     <p v-else-if="error" role="alert" class="error">{{ error }}</p>
-    <MatchReplayView v-if="scene" :scene="scene" :observer="observer" :palette="mapPalette" />
+    <MatchReplayView v-if="displayScene" :scene="displayScene" :observer="observer" :palette="mapPalette" />
     <div v-else-if="!busy && selectedReplay" class="empty">
       <p v-if="!error">{{ tr("本机未找到本场回放。") }}</p>
       <button type="button" class="primary" @click="openFile('download')">{{ tr("下载并播放") }}</button>
