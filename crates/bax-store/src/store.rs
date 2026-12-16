@@ -219,6 +219,16 @@ pub(crate) const MIGRATIONS: &[&str] = &[
          UNION SELECT match_id FROM report_player_units WHERE player_id IN (OLD.id, NEW.id) LIMIT 257;
      END;
      CREATE INDEX match_spectators ON match_players(match_id) WHERE team='spectators';",
+    // 第 21 版：只记录新扫描的依据。原有 player-warning/* 仍供列表筛选，不推断其来源或日期。
+    "CREATE TABLE warning_evidence (
+        player_id INTEGER NOT NULL,
+        observed_in INTEGER NOT NULL,
+        observed_at INTEGER NOT NULL,
+        symbol TEXT NOT NULL,
+        detail TEXT NOT NULL,
+        detail_en TEXT,
+        PRIMARY KEY(player_id, observed_in, symbol)
+    ) STRICT, WITHOUT ROWID;",
 ];
 
 /// 从接口取得的一份玩家资料，准备写入长期库。

@@ -206,6 +206,16 @@ export function fixtureDetail(id: number): PlayerDetail | null {
     traceCount: p.traceCount,
     traceCheckedAt: p.traceCount == null ? null : now - 30_000,
     observedWarnings: pastWarnings[id] ?? null,
+    warningEvidence: [
+      ...(fixtureSnapshot.current?.labels[id] ?? []).filter(tag => tag.symbol !== "车").map(tag => ({
+        ...tag, detailEn: tag.detailEn ?? null, observedIn: 9000001, observedAt: now - 120_000,
+      })),
+      ...(id === 101 ? [{
+        symbol: "远", observedIn: 8999964, observedAt: now - day,
+        detail: "远程火力异常样本\n11/24 20:15 · 对局 ID 8999927\n11/23 18:10 · 对局 ID 8999853\n11/22 12:40 · 对局 ID 8999816",
+        detailEn: "Ranged fire samples\n11/24 20:15 · Match ID 8999927\n11/23 18:10 · Match ID 8999853\n11/22 12:40 · Match ID 8999816",
+      }] : []),
+    ],
     profile: p.profile,
     fetchedAt: p.profileFetchedAt,
     firstSeenAt: now - 120 * day,

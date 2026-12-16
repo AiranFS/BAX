@@ -435,24 +435,29 @@ impl Session {
                         self.dirty = true;
                     }
                     if seq == label_seq && self.labels != labels {
-                        for (id, tags) in &labels {
-                            let warnings = tags
-                                .iter()
-                                .map(|tag| tag.symbol.as_str())
-                                .filter(|symbol| {
-                                    matches!(*symbol, "挂" | "疑" | "远" | "效" | "空")
-                                })
-                                .collect::<Vec<_>>()
-                                .join("、");
-                            if !warnings.is_empty()
-                                && self.labels.get(id) != Some(tags)
-                                && let Err(err) = self.store.set_reference(
-                                    &format!("player-warning/{id}"),
-                                    &warnings,
+                        if let Some(mid) = self.tracker.current().map(|m| m.match_id) {
+                            let mut updated = BTreeSet::new();
+                            for (&id, tags) in &labels {
+                                if self.labels.get(&id) == Some(tags) {
+                                    continue;
+                                }
+                                match save_warnings(
+                                    &mut self.store,
+                                    id,
+                                    mid,
                                     self.clock.now(),
-                                )
-                            {
-                                tracing::warn!(error=%err, "保存玩家异常标记失败");
+                                    tags,
+                                ) {
+                                    Ok(true) => {
+                                        updated.insert(id);
+                                    }
+                                    Ok(false) => {}
+                                    Err(err) => tracing::warn!(error=%err, "保存玩家异常标记失败"),
+                                }
+                            }
+                            if !updated.is_empty() {
+                                self.archive.seq += 1;
+                                self.archive.mark_players(&updated);
                             }
                         }
                         self.labels = labels;
@@ -728,6 +733,7 @@ impl Session {
             steam_id: record.as_ref().and_then(|r| r.steam_id.clone()),
             trace_count: record.as_ref().and_then(|r| r.trace_count),
             trace_checked_at: record.as_ref().and_then(|r| r.trace_checked_at),
+            warning_evidence: self.store.warning_evidence(id)?,
             observed_warnings: self
                 .store
                 .reference(&format!("player-warning/{id}"))?
@@ -1959,4 +1965,69 @@ fn local_time(at: Timestamp) -> String {
 
 fn millis(duration: Duration) -> i64 {
     i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
+}
+
+fn save_warnings(
+    store: &mut Store,
+    id: PlayerId,
+    mid: MatchId,
+    at: Timestamp,
+    tags: &[crate::labels::PlayerLabel],
+) -> bax_store::Result<bool> {
+    let warnings = tags
+        .iter()
+        .filter(|tag| matches!(tag.symbol.as_str(), "挂" | "疑" | "远" | "效" | "空"))
+        .map(|tag| {
+            (
+                tag.symbol.as_str(),
+                tag.detail.as_str(),
+                tag.detail_en.as_deref(),
+            )
+        })
+        .collect::<Vec<_>>();
+    store.save_warning_evidence(id, mid, at, &warnings)?;
+    Ok(!warnings.is_empty())
+}
+
+#[test]
+fn health_same_match_replaces_the_observation_not_the_source_match() -> bax_store::Result<()> {
+    let mut store = Store::open_in_memory()?;
+    let id = PlayerId(13);
+    let tag = |symbol: &str, detail: &str| crate::labels::PlayerLabel {
+        symbol: symbol.into(),
+        detail: detail.into(),
+        detail_en: Some("Match ID 91".into()),
+    };
+    save_warnings(
+        &mut store,
+        id,
+        MatchId(107),
+        Timestamp::from_secs(99),
+        &[tag("疑", "初次")],
+    )?;
+    let tags = [tag("挂", "对局 ID 91"), tag("车", "临时组排")];
+    save_warnings(
+        &mut store,
+        id,
+        MatchId(107),
+        Timestamp::from_secs(100),
+        &tags,
+    )?;
+    save_warnings(
+        &mut store,
+        id,
+        MatchId(107),
+        Timestamp::from_secs(100),
+        &tags,
+    )?;
+    let evidence = store.warning_evidence(id)?;
+    assert_eq!(evidence.len(), 1);
+    assert_eq!(evidence[0].observed_in, MatchId(107));
+    assert_eq!(evidence[0].observed_at, Timestamp::from_secs(100));
+    assert_eq!(evidence[0].symbol, "挂");
+    assert_eq!(evidence[0].detail, "对局 ID 91");
+    assert_eq!(evidence[0].detail_en.as_deref(), Some("Match ID 91"));
+    assert_eq!(store.reference("player-warning/13")?.unwrap().raw, "挂");
+    assert!(store.warning_evidence(PlayerId(24))?.is_empty());
+    Ok(())
 }

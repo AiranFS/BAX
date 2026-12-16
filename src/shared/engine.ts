@@ -225,6 +225,8 @@ export const commands = {
   revealFileLocation: (path: string) => invoke<void>("reveal_file_location", { path }),
   openMatchReportFile: (id: number) => invoke<string>("open_match_report_file", { id }),
   /** 立即去取战报，取不到时按时间表继续等。 */
+  dataHealth: () => invoke<import("./bindings/DataHealth").DataHealth>("data_health"),
+  retryMissingReports: () => invoke<number>("retry_missing_reports"),
   fetchReport: (id: number) => invoke<void>("fetch_report", { id }),
   /** 省略文件时导入当前目录里的全部游戏日志。 */
   importHistory: (files?: string[]) => invoke<ImportSummary>("import_history", { files }),

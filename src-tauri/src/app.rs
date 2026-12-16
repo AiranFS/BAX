@@ -188,6 +188,8 @@ pub fn run() {
             commands::locate_match_file,
             commands::open_match_report_file,
             commands::reveal_file_location,
+            commands::data_health,
+            commands::retry_missing_reports,
             commands::fetch_report,
             commands::get_air_status,
             crate::air::lineup::set_air_lineup,

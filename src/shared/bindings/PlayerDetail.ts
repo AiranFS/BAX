@@ -8,6 +8,7 @@ import type { PlayerId } from "./PlayerId";
 import type { ProfileSummary } from "./ProfileSummary";
 import type { RatingPoint } from "./RatingPoint";
 import type { Timestamp } from "./Timestamp";
+import type { WarningEvidence } from "./WarningEvidence";
 
 /**
  * 一名玩家的完整档案。
@@ -40,4 +41,4 @@ matches: Array<EncounterRow>,
 /**
  * 这是本机玩家自己。
  */
-isSelf: boolean, isFavorite: boolean, traceCount: number | null, traceCheckedAt: Timestamp | null, observedWarnings: string | null, coPlayers: Array<CoPlayer>, };
+isSelf: boolean, isFavorite: boolean, traceCount: number | null, traceCheckedAt: Timestamp | null, observedWarnings: string | null, warningEvidence: Array<WarningEvidence>, coPlayers: Array<CoPlayer>, };

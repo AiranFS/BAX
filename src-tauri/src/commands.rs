@@ -777,6 +777,24 @@ pub async fn reveal_file_location(path: PathBuf) -> CommandResult {
     reveal_in_explorer(&path, true).map_err(|e| format!("无法打开资源管理器：{e}"))
 }
 
+#[tauri::command]
+pub async fn data_health(state: State<'_, AppState>) -> Result<bax_engine::DataHealth, String> {
+    state
+        .engine
+        .data_health()
+        .await
+        .map_err(rejected("data_health"))
+}
+
+#[tauri::command]
+pub async fn retry_missing_reports(state: State<'_, AppState>) -> Result<u32, String> {
+    state
+        .engine
+        .retry_missing_reports()
+        .await
+        .map_err(rejected("retry_missing_reports"))
+}
+
 /// 立即去取一场比赛的战报。
 #[tauri::command]
 pub async fn fetch_report(state: State<'_, AppState>, id: u64) -> CommandResult {

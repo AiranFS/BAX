@@ -25,6 +25,15 @@ use crate::session::{Command, LOG_DIR_KEY, Parts, REMINDERS_KEY, SELF_ID_KEY, Se
 use crate::snapshot::Snapshot;
 use crate::{CareerSummary, MatchJournal, StudyFilter, StudyPage, StudyRow};
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct DataHealth {
+    pub archive: bax_store::study::ArchiveHealth,
+    pub cache_bytes: Option<u64>,
+    pub replay_bytes: Option<u64>,
+}
+
 /// 启动失败的原因。
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
@@ -1247,6 +1256,44 @@ impl Engine {
         Ok(raw)
     }
 
+    pub async fn data_health(&self) -> Result<DataHealth, CommandError> {
+        let now = self.clock.now();
+        let path = self.store_path.clone();
+        self.read(move |store| {
+            let cache = crate::cache_path(path.parent().unwrap_or(Path::new(".")));
+            Ok(DataHealth {
+                archive: store.archive_health(now).map_err(|e| e.to_string())?,
+                cache_bytes: match cache.metadata() {
+                    Ok(info) => Some(info.len()),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(0),
+                    Err(_) => None,
+                },
+                replay_bytes: replay_cache_bytes(&path.with_file_name("replays")),
+            })
+        })
+        .await
+    }
+
+    pub async fn retry_missing_reports(&self) -> Result<u32, CommandError> {
+        let now = self.clock.now();
+        let (queued, pending) = self
+            .read(move |store| {
+                let queued = store
+                    .retry_missing_reports(now)
+                    .map_err(|e| e.to_string())?;
+                Ok((queued, store.pending_reports().map_err(|e| e.to_string())?))
+            })
+            .await?;
+        if queued > 0 {
+            let _ = self.archive_events.send(crate::reports::ReportEvent {
+                pending,
+                archived: None,
+            });
+            self.report_notify.notify_one();
+        }
+        Ok(queued)
+    }
+
     /// 立即去取一场比赛的战报；取不到时按时间表继续等。已经有战报时什么也不做。
     pub async fn fetch_report(&self, id: MatchId) -> Result<(), CommandError> {
         let now = self.clock.now();
@@ -1362,6 +1409,28 @@ fn saved_ui_settings(store: &Store) -> BTreeMap<String, serde_json::Value> {
         .collect()
 }
 
+/// 只取本机已缓存的回放包大小，不打开游戏目录，不解析文件内容。
+fn replay_cache_bytes(dir: &Path) -> Option<u64> {
+    let files = match std::fs::read_dir(dir) {
+        Ok(files) => files,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(0),
+        Err(_) => return None,
+    };
+    let mut total = 0;
+    for file in files {
+        let file = file.ok()?;
+        let name = file.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("fight_")
+            && name.ends_with(".replay.zip")
+            && file.file_type().ok()?.is_file()
+        {
+            total += file.metadata().ok()?.len();
+        }
+    }
+    Some(total)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1409,5 +1478,16 @@ mod tests {
         engine.shutdown().await;
         background.expect("background task completed");
         foreground.expect("首屏查询被后台统计阻塞");
+    }
+
+    #[test]
+    fn health_replay_cache_counts_only_cached_replay_files() {
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().join("replays");
+        assert_eq!(replay_cache_bytes(&path), Some(0));
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("fight_12.replay.zip"), b"cached").unwrap();
+        std::fs::write(path.join("temp"), b"ignored").unwrap();
+        assert_eq!(replay_cache_bytes(&path), Some(6));
     }
 }

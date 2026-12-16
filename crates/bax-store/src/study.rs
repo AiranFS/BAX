@@ -2,7 +2,7 @@
 mod projection;
 use crate::Store;
 use crate::{Result, StoreError, store::id_to_db};
-use bax_core::MatchId;
+use bax_core::{MatchId, PlayerId, Timestamp};
 pub use projection::{StudyCursor, StudyGame, StudyMember, StudySnapshot, merged_team};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -161,11 +161,217 @@ impl Store {
         Ok(journal)
     }
 }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct WarningEvidence {
+    pub observed_in: MatchId,
+    pub observed_at: Timestamp,
+    pub symbol: String,
+    pub detail: String,
+    pub detail_en: Option<String>,
+}
+
+#[derive(Default, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct ArchiveHealth {
+    pub log_matches: u32,
+    pub players: u32,
+    pub reports: u32,
+    pub cancelled: u32,
+    pub pending: u32,
+    pub missing: u32,
+    pub retryable: u32,
+    pub retry_limit: u32,
+}
+
+// 只补已开始且已结束的日志场次。与自动归档共用取消口径；已有 next_at 的任务由原队列继续处理。
+const MISSING_REPORTS: &str = "
+    FROM matches m LEFT JOIN report_queue q ON q.match_id=m.id
+    WHERE m.phase='ended' AND m.ended_at BETWEEN m.start_at AND ?1
+      AND m.id NOT IN (SELECT id FROM cancelled_matches)
+      AND NOT EXISTS (SELECT 1 FROM match_reports r WHERE r.match_id=m.id)";
+const RETRY_LIMIT: u32 = 10;
+
+impl Store {
+    /// 同局重扫用最后一次非空结果覆盖，不累计次数。摘要和明细在同一事务内更新。
+    pub fn save_warning_evidence(
+        &mut self,
+        player: PlayerId,
+        observed_in: MatchId,
+        at: Timestamp,
+        warnings: &[(&str, &str, Option<&str>)],
+    ) -> Result<()> {
+        if warnings.is_empty() {
+            return Ok(());
+        }
+        let tx = self.conn.transaction()?;
+        let id = id_to_db(player.get());
+        let mid = id_to_db(observed_in.get());
+        tx.execute(
+            "DELETE FROM warning_evidence WHERE player_id=?1 AND observed_in=?2",
+            [id, mid],
+        )?;
+        for &(symbol, detail, detail_en) in warnings {
+            tx.execute(
+                "INSERT INTO warning_evidence VALUES (?1,?2,?3,?4,?5,?6)",
+                params![id, mid, at.as_millis(), symbol, detail, detail_en],
+            )?;
+        }
+        let summary = warnings.iter().map(|w| w.0).collect::<Vec<_>>().join("、");
+        tx.execute(
+            "INSERT OR REPLACE INTO reference_data(key,raw,fetched_at) VALUES (?1,?2,?3)",
+            params![format!("player-warning/{player}"), summary, at.as_millis()],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// 档案只取和最近一次观察对应的说明，样本对局来自标签原文。
+    pub fn warning_evidence(&self, id: PlayerId) -> Result<Vec<WarningEvidence>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT observed_in,observed_at,symbol,detail,detail_en FROM warning_evidence
+             WHERE player_id=?1 AND observed_in=(SELECT observed_in FROM warning_evidence
+                 WHERE player_id=?1 ORDER BY observed_at DESC, observed_in DESC LIMIT 1)",
+        )?;
+        let rows = stmt.query_map([id_to_db(id.get())], |r| {
+            Ok(WarningEvidence {
+                observed_in: MatchId(crate::store::id_from_db(r.get(0)?)),
+                observed_at: Timestamp::from_millis(r.get(1)?),
+                symbol: r.get(2)?,
+                detail: r.get(3)?,
+                detail_en: r.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn archive_health(&self, now: Timestamp) -> Result<ArchiveHealth> {
+        let tx = self.conn.unchecked_transaction()?;
+        let pending = self.pending_reports()?;
+        let health = tx.query_row(
+            &format!(
+                "SELECT (SELECT count(*) FROM matches), (SELECT count(*) FROM players),
+                (SELECT count(*) FROM match_reports), (SELECT count(*) FROM cancelled_matches),
+                count(*), count(*) FILTER (WHERE q.next_at IS NULL) {MISSING_REPORTS}"
+            ),
+            [now.as_millis()],
+            |r| {
+                Ok(ArchiveHealth {
+                    log_matches: r.get(0)?,
+                    players: r.get(1)?,
+                    reports: r.get(2)?,
+                    cancelled: r.get(3)?,
+                    missing: r.get(4)?,
+                    retryable: r.get(5)?,
+                    pending,
+                    retry_limit: RETRY_LIMIT,
+                })
+            },
+        )?;
+        tx.commit()?;
+        Ok(health)
+    }
+
+    /// 取得写锁后重新检查余量和候选。先补未查过的，然后轮到最早放弃的；不覆盖排队中的退避。
+    pub fn retry_missing_reports(&mut self, now: Timestamp) -> Result<u32> {
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let available = RETRY_LIMIT.saturating_sub(self.pending_reports()?);
+        let queued = tx.execute(&format!(
+            "INSERT INTO report_queue(match_id,queued_at,attempts,next_at,updated_at)
+             SELECT m.id,?1,0,?1,?1 {MISSING_REPORTS} AND q.next_at IS NULL
+             ORDER BY q.updated_at,m.ended_at DESC,m.id DESC LIMIT ?2
+             ON CONFLICT(match_id) DO UPDATE SET queued_at=?1,attempts=0,next_at=?1,updated_at=?1,last_error=NULL"),
+            params![now.as_millis(),available])?;
+        tx.commit()?;
+        Ok(queued as u32)
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{ReportMeta, db, store::MIGRATIONS};
-    use bax_core::{PlayerId, Team, Timestamp};
+    use bax_core::Team;
+
+    #[test]
+    fn health_preserves_legacy_marks_without_assigning_a_match_or_time() -> crate::Result<()> {
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().join("legacy.db");
+        {
+            let old = db::open(Some(&path), &MIGRATIONS[..19], false)?;
+            install_tracking(&old)?;
+            old.execute(
+                "INSERT INTO reference_data VALUES ('player-warning/13','远、空',12345)",
+                [],
+            )?;
+        }
+        let store = Store::open(&path)?;
+        assert_eq!(store.reference("player-warning/13")?.unwrap().raw, "远、空");
+        assert!(store.warning_evidence(PlayerId(13))?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn health_retry_skips_cancelled_archived_unfinished_and_scheduled() -> crate::Result<()> {
+        let mut store = Store::open_in_memory()?;
+        let now = Timestamp::from_secs(1200);
+        store.conn.execute_batch(
+            "INSERT INTO matches(id,discovered_at,phase,start_at,ended_at) VALUES
+             (1,0,'ended',10000,11000), (2,0,'ended',10000,81000),
+             (3,0,'inBattle',10000,NULL), (4,0,'ended',10000,83000),
+             (5,0,'ended',10000,84000), (6,0,'ended',10000,85000),
+             (7,0,'ended',NULL,86000), (8,0,'inBattle',10000,87000),
+             (9,0,'ended',10000,1500000);
+             UPDATE matches SET start_source='logEstimate',end_cause='matchEnded',
+                 scenario_loaded_at=1000 WHERE id=1;
+             INSERT INTO match_reports(match_id,raw,fetched_at) VALUES (2,'{}',90000);",
+        )?;
+        store.queue_report(MatchId(4), now, now.plus_millis(300000))?;
+        store.queue_report(MatchId(5), now, now)?;
+        store.report_attempt_failed(MatchId(5), 3, None, "missing", now)?;
+        let before = store.queued_report(MatchId(4))?;
+        assert_eq!(store.retry_missing_reports(now)?, 2);
+        assert_eq!(store.queued_report(MatchId(4))?, before);
+        let ids: Vec<_> = store
+            .due_reports(now, 20)?
+            .into_iter()
+            .map(|r| r.match_id)
+            .collect();
+        assert_eq!(ids, [MatchId(5), MatchId(6)]);
+        let counts = store.archive_health(now)?;
+        assert_eq!(
+            (counts.log_matches, counts.cancelled, counts.reports),
+            (9, 1, 1)
+        );
+        assert_eq!(
+            (counts.missing, counts.pending, counts.retryable),
+            (3, 3, 0)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn health_limits_repeat_clicks_to_ten_pending_reports() -> crate::Result<()> {
+        let mut store = Store::open_in_memory()?;
+        let now = Timestamp::from_secs(3600);
+        for id in 1..=15 {
+            store.conn.execute(
+                "INSERT INTO matches(id,discovered_at,phase,start_at,ended_at)
+                 VALUES (?1,0,'ended',1000,100000+?1)",
+                [id],
+            )?;
+        }
+        assert_eq!(store.retry_missing_reports(now)?, 10);
+        assert_eq!(store.retry_missing_reports(now)?, 0);
+        assert_eq!(store.pending_reports()?, 10);
+        assert!(store.queued_report(MatchId(5))?.is_none());
+        assert!(store.queued_report(MatchId(15))?.is_some());
+        Ok(())
+    }
 
     #[test]
     fn study_unattributed_team_is_not_evidence_for_any_account() -> crate::Result<()> {
