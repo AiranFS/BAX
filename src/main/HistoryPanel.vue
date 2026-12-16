@@ -237,7 +237,7 @@ function reportTitle(row: StudyRow): string | undefined {
       <StudyFilters ref="filters" :filter="historyFilter" :facets="page?.facets" @apply="openStudyHistory" />
       <div v-if="page" class="summary">
         <StudySummary :totals="page.totals" />
-        <StudyExport v-if="page.total" :scope="page" :disabled="loading || !!failure" />
+        <StudyExport :scope="page" :disabled="loading || !!failure" />
         <button v-if="rows.length" class="toggle-list" type="button" :aria-expanded="expanded" aria-controls="history-rows"
           @click="expanded = !expanded">{{ expanded ? tr("收起比赛") : tr("选择比赛") }}</button>
       </div>

@@ -5,7 +5,7 @@ import { loadTs } from './load-ts.mjs';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import ts from 'typescript';
-import { compileScript, parse } from '@vue/compiler-sfc';
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import { createRenderer, h, nextTick, ref, shallowRef } from 'vue';
 
 const require = createRequire(import.meta.url);
@@ -316,6 +316,51 @@ test('history changes invalidate delayed lookup and paging, even when a previous
   } finally { app.unmount(); }
 });
 
+// Compile the actual parent templates. Only mount the requested export child: the
+// history list directives and career charts need a real browser and are unrelated here.
+for (const [parent, target] of [['HistoryPanel', 'scope'], ['CareerPanel', 'scope'], ['CareerPanel', 'career']]) {
+  test(parent + ' keeps the open ' + target + ' export on a 1 → 0 → 1 refresh', async () => {
+    const source = readFileSync(new URL('../src/main/' + parent + '.vue', import.meta.url), 'utf8');
+    const { descriptor } = parse(source);
+    const { bindings } = compileScript(descriptor, { id: parent });
+    const { code } = compileTemplate({ id: parent, filename: parent + '.vue', source: descriptor.template.content,
+      compilerOptions: { bindingMetadata: bindings } });
+    const exports = {};
+    vm.runInNewContext(ts.transpileModule(code, { compilerOptions: {
+      module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
+    } }).outputText, { exports, require: () => vue });
+    const child = component('study/StudyExport', { commands: {} }, { '../../i18n/vue': i18n });
+    const total = ref(1), filter = { personal: true, accountId: 777 };
+    const getExport = node => {
+      if (node?.type === child && node.props[target]) return node;
+      if (Array.isArray(node?.children)) {
+        for (const item of node.children) {
+          const found = getExport(item);
+          if (found) return found;
+        }
+      }
+    };
+    const app = renderer.createApp({ render() {
+      const totals = { total: total.value };
+      const fields = { tr: i18n.tr, StudyExport: child, page: { filter, ...totals, totals },
+        summary: { filter, totals }, totals, view: { accountId: 777 }, accounts: [], periods: [],
+        criteria: [], rows: [], historyFilter: filter, StudyFilters: {}, StudySummary: {}, HistoryLogToolbar: {} };
+      return getExport(exports.render(fields, [], {}, fields)) ?? null;
+    } });
+    app.mount({});
+    try {
+      const state = app._instance.subTree.component.setupState;
+      state.dialog = { open: true, close() { this.open = false; } };
+      total.value = 0; await flush();
+      assert.equal(state.dialog.open, true, 'same filter must not dismiss the dialog');
+      assert.equal(state.total, 0);
+      total.value = 1; await flush();
+      assert.equal(state.total, 1);
+      assert.equal(state.dialog.open, true);
+    } finally { app.unmount(); }
+  });
+}
+
 test('unchanged background refreshes preserve the export dialog and in-flight save; new scopes invalidate it', async () => {
   const scope = shallowRef({ filter: { personal: true, accountId: 777, mode: 'ranked' }, total: 1 });
   const disabled = ref(false);
@@ -342,6 +387,12 @@ test('unchanged background refreshes preserve the export dialog and in-flight sa
     pending.shift()([{ ...row, selfId: 777 }]); await first;
     assert.equal(state.result, 'saved');
     assert.equal(saved.length, 1);
+    const outdated = state.save();
+    scope.value = { ...scope.value, total: 0 }; await flush();
+    assert.equal(state.dialog.open, true);
+    pending.shift()([{ ...row, selfId: 777 }]); await outdated;
+    assert.equal(saved.length, 1, 'do not download an obsolete CSV after the last match disappears');
+    scope.value = { ...scope.value, total: 1 }; await flush();
     const stale = state.save();
     scope.value = { ...scope.value, filter: { ...scope.value.filter, accountId: 888 } }; await flush();
     assert.equal(state.dialog.open, false);

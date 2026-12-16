@@ -42,6 +42,7 @@ watch([context, locale], close);
 onBeforeUnmount(close);
 
 function preview() {
+  if (total.value === 0) return;
   previewTotal.value = total.value;
   error.value = "";
   result.value = undefined;
@@ -60,13 +61,13 @@ function preview() {
 }
 
 function show() {
-  if (props.disabled) return;
+  if (props.disabled || total.value === 0) return;
   preview();
   dialog.value?.showModal();
 }
 
 async function save() {
-  if (working.value || !dialog.value?.open) return;
+  if (working.value || !dialog.value?.open || props.scope?.total === 0) return;
   if (props.scope) previewTotal.value = props.scope.total;
   const current = ++revision;
   working.value = true;
@@ -75,6 +76,8 @@ async function save() {
   try {
     const content = props.scope ? await exportCsv(props.scope, commands) : canvas.value!.toDataURL("image/png");
     if (current !== revision || !dialog.value?.open) return;
+    // CSV 等待 IPC 时最后一条记录可能刚移出筛选范围；图片始终保存已预览的画布。
+    if (props.scope && props.scope.total !== previewTotal.value) return;
     const saved = await saveLocal(props.scope ? "csv" : props.career ? "career" : "match", content);
     if (current === revision) result.value = saved;
   } catch (e) {
@@ -88,7 +91,7 @@ async function save() {
 </script>
 
 <template>
-  <button class="export-action" type="button" :class="{ csv: scope }" :title="title" :aria-label="title"
+  <button v-if="total !== 0" class="export-action" type="button" :class="{ csv: scope }" :title="title" :aria-label="title"
     :disabled="disabled" aria-haspopup="dialog" @click="show">
     <svg v-if="scope" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
       <path d="M8 1v9m-4-4 4 4 4-4M2 10v4h12v-4"/>
@@ -101,13 +104,13 @@ async function save() {
       <span v-if="!scope" class="hint">{{ tr("匿名预览 · 仅保存到本机") }}</span>
     </header>
     <template v-if="scope">
-      <p>{{ tr("导出全部筛选结果，共 {0} 场。", scope.total) }}</p>
+      <p role="status">{{ scope.total ? tr("导出全部筛选结果，共 {0} 场。", scope.total) : tr("没有找到符合条件的对局。") }}</p>
       <p class="hint">{{ tr("包含对局 ID 和比赛数据，已省略玩家身份、标签与手记。") }}</p>
     </template>
     <canvas v-else v-show="description" ref="canvas" role="img" :aria-label="description" />
     <div v-if="previewTotal !== total && !working" class="row hint" role="status">
       {{ scope ? tr("筛选结果已更新，请核对场次。") : tr("场次已变化，保存时仍以预览图为准。") }}
-      <button v-if="!scope" type="button" @click="preview">{{ tr("更新预览") }}</button>
+      <button v-if="!scope" type="button" :disabled="total === 0" @click="preview">{{ tr("更新预览") }}</button>
     </div>
     <footer class="row">
       <span v-if="error" class="error" role="alert">{{ error }}</span>
@@ -116,8 +119,8 @@ async function save() {
           : result === "cancelled" ? tr("已取消保存") : "" }}
       </span>
       <button type="button" @click="close">{{ tr("关闭") }}</button>
-      <button v-if="!scope && !description" type="button" @click="preview">{{ tr("重试") }}</button>
-      <button v-else class="primary" type="button" :disabled="working" @click="save">
+      <button v-if="!scope && !description" type="button" :disabled="total === 0" @click="preview">{{ tr("重试") }}</button>
+      <button v-else class="primary" type="button" :disabled="working || scope?.total === 0" @click="save">
         {{ scope ? tr("保存 CSV") : tr("保存 PNG") }}
       </button>
     </footer>

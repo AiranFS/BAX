@@ -100,7 +100,7 @@ const when = computed(() => new Intl.DateTimeFormat(locale.value, {
           <option v-for="a in accounts" :key="a.id" :value="a.id">ID {{ a.id }}{{ a.name ? " · " + a.name : "" }}</option>
         </select>
         <button v-if="view.accountId != null" class="profile" type="button" @click="openPlayer(view.accountId)">{{ tr("我的档案") }}</button>
-        <template v-if="summary?.filter.accountId != null && totals?.total">
+        <template v-if="summary?.filter.accountId != null && totals">
           <StudyExport :scope="{ filter: summary.filter, total: totals.total }" :disabled="loading || !!failure" />
           <StudyExport :career="summary" :disabled="loading || !!failure" />
         </template>
