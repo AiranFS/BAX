@@ -92,9 +92,7 @@ async function load(more = false) {
     } while (next.length < requestedRows);
     page.value = { ...result, rows: next };
     failure.value = null;
-    if (!directMatch.value && !next.some(r => r.matchId === selectedMatch.value)) {
-      selectedMatch.value = next.find(r => r.report.state === "ready")?.matchId ?? next[0]?.matchId ?? null;
-    }
+    if (selectedMatch.value == null) selectedMatch.value = firstMatch();
     void nextTick(restoreScroll);
   } catch (error) {
     if (request === sequence) failure.value = errorText(error);
@@ -108,7 +106,10 @@ watch([historyFilter, historyLimit], ([filter, limit], [previous]) => {
   if (filter === previous && limit === requestedRows) return;
   ++lookupSequence; fetching.value = false; lookupError.value = "";
   ++sequence;
-  if (filter !== previous) page.value = null;
+  if (filter !== previous) {
+    page.value = null;
+    confirmed.value = null;
+  }
   failure.value = null;
   loading.value = true;
   window.clearTimeout(timer);
@@ -126,21 +127,48 @@ watch(
 watch(archivedReplay, () => { if (historyFilter.value.hasReplay != null) void load(); });
 
 const selectedRow = computed(() => rows.value.find(r => r.matchId === selectedMatch.value) ?? null);
-// 直接打开的早期比赛可能在第一页之外。用同一账号补读它的视角，独立查号仍可打开非本人战报。
-const directRow = shallowRef<StudyRow | null>(null);
-watch([page, selectedMatch], async ([loaded, id], _, cleanup) => {
-  directRow.value = null;
-  if (!loaded || id == null || !directMatch.value || selectedRow.value || numericId.value === id) return;
-  let valid = true;
-  cleanup(() => { valid = false; });
-  try {
-    const found = await commands.studyPage({ ...loaded.filter, query: String(id) }, 500, 0);
-    if (valid) directRow.value = found.rows.find(row => row.matchId === id) ?? null;
-  } catch (error) {
-    if (valid) failure.value = errorText(error);
+// 较早的选中比赛可能尚未翻到。保留同一筛选内上次确认的视角，避免刷新时卸载战报。
+const confirmed = shallowRef<StudyRow | null>(null);
+const resolving = ref(false);
+const reportRow = computed(() => selectedRow.value ?? (confirmed.value?.matchId === selectedMatch.value ? confirmed.value : null));
+// 只有独立查号、当前比赛和外部深链允许直接打开未索引的比赛。
+const reportId = computed(() => reportRow.value?.matchId ?? (directMatch.value ? selectedMatch.value : null));
+function firstMatch() {
+  return rows.value.find(row => row.report.state === "ready")?.matchId ?? rows.value[0]?.matchId ?? null;
+}
+watch([page, selectedMatch, directMatch], async ([loaded, id], _, cleanup) => {
+  resolving.value = false;
+  if (!loaded || id == null || selectedRow.value) {
+    confirmed.value = selectedRow.value;
+    return;
   }
+  const { filter } = loaded;
+  if (confirmed.value?.matchId !== id || (filter.accountId != null && confirmed.value.selfId !== filter.accountId)) {
+    confirmed.value = null;
+  }
+  if (loaded.total > loaded.rows.length && (filter.matchId == null || filter.matchId === id)) {
+    // 精确编号与原搜索词取交集。通用 query 还会匹配玩家、地图等，不能替代编号。
+    let valid = true;
+    cleanup(() => { valid = false; });
+    resolving.value = true;
+    try {
+      const found = await commands.studyPage({ ...filter, matchId: id }, 1, 0);
+      if (!valid) return;
+      const exact = found.rows[0];
+      if (exact?.matchId === id) {
+        confirmed.value = exact;
+        return;
+      }
+    } catch (error) {
+      if (valid) failure.value = errorText(error);
+      return;
+    } finally {
+      if (valid) resolving.value = false;
+    }
+  }
+  confirmed.value = null;
+  if (!directMatch.value) selectedMatch.value = firstMatch();
 });
-const reportRow = computed(() => selectedRow.value ?? directRow.value);
 
 const dateFormat = computed(() => new Intl.DateTimeFormat(locale.value, {
   hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
@@ -251,14 +279,14 @@ function reportTitle(row: StudyRow): string | undefined {
       </div>
       <p v-else-if="!rows.length && !failure" class="hint">{{ tr("还没有比赛记录。展开「日志」可导入历史比赛。") }}</p>
     </section>
-    <ReportView v-if="selectedMatch != null" :id="selectedMatch" :row="reportRow" @requested="load()">
+    <ReportView v-if="reportId != null" :id="reportId" :row="reportRow" @requested="load()">
       <template #actions>
-        <JournalControls :key="selectedMatch" :id="selectedMatch" :row="reportRow" />
+        <JournalControls :key="reportId" :id="reportId" :row="reportRow" />
       </template>
     </ReportView>
     <section v-else class="card empty">
       <div class="row"><h2>{{ tr("战报") }}</h2><HistoryLogToolbar :match-id="null" /></div>
-      <p v-if="loading" class="hint">{{ tr("正在查询…") }}</p>
+      <p v-if="loading || resolving" class="hint" role="status">{{ tr("正在查询…") }}</p>
       <p v-else-if="!filtered" class="hint">{{ tr("请选择一场比赛。") }}</p>
     </section>
   </div>

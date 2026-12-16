@@ -17,6 +17,7 @@ test('drill-down snapshots survive filter edits, pagination, replay, player and 
     day: '1970-01-01', player: 311, relation: 'opponent', specs: [3, 4], favorite: false, hasReplay: true, note: 'line' };
   const input = structuredClone(originalFilter);
   nav.openStudyHistory(input, 132);
+  assert.equal(nav.directMatch.value, false, 'scoped drill-down needs an in-range row');
   input.specs.push(9);
   nav.historyLimit.value = 600;
   nav.historyScroll.value = 888;
@@ -51,6 +52,7 @@ test('player scope combines with query and relation; clearing it leaves independ
   assert.equal(nav.historyFilter.value.relation, 'teammate');
   assert.equal(nav.historyFilter.value.player, 311);
   nav.openMatch(432);
+  assert.equal(nav.directMatch.value, true, 'standalone current-match link works before indexing');
   assert.deepEqual(nav.historyFilter.value, {});
   assert.equal(nav.selectedMatch.value, 432);
 });
@@ -243,6 +245,8 @@ test('preview pages preserve full totals, own remote rows, local-only metadata a
   assert.equal(first.rows.length, 1);
   assert.equal(first.total, 13);
   assert.equal(first.totals.remoteOnly, 1);
+  assert.equal(data.page({ query: '101', matchId: 8999557 }).total, 1);
+  assert.equal(data.page({ query: 'never', matchId: 8999557 }).total, 0);
   const row = data.page({ personal: true, query: '8999557' }).rows[0];
   assert.equal(row.selfId, 202);
   assert.equal(row.selfTeam, 'bravo');

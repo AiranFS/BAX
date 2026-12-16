@@ -40,6 +40,7 @@ export const selectedPlayer = computed(() => page.value.player);
 export const playerSource = computed(() => page.value.source);
 export const playerPreview = computed(() => page.value.preview);
 export const historyFilter = computed(() => page.value.filter);
+// 独立查看允许未索引的比赛；openStudyHistory 指定的比赛仍须满足其范围。
 export const directMatch = computed(() => page.value.direct);
 export const historyPlayer = computed(() => page.value.scope);
 export const selectedReplay = computed(() => page.value.replay);
@@ -89,7 +90,7 @@ export function openStudyHistory(input: Partial<StudyFilter>, match: number | nu
   const scope = id == null ? null : {
     id, name: playerName ?? (historyPlayer.value?.id === id ? historyPlayer.value.name : "ID " + id),
   };
-  visit({ tab: "history", filter, scope, match, direct: match != null, historyLimit: historyPageSize, historyScroll: 0 });
+  visit({ tab: "history", filter, scope, match, direct: false, historyLimit: historyPageSize, historyScroll: 0 });
 }
 export function openPlayerHistory(id: number, name: string) {
   openStudyHistory({ player: id }, null, name);
@@ -101,7 +102,7 @@ export function selectMatch(match: number, direct = false) {
   visit({ match, direct });
 }
 export function openMatch(id: number) {
-  openStudyHistory({}, id);
+  visit({ tab: "history", filter: {}, scope: null, match: id, direct: true, historyLimit: historyPageSize, historyScroll: 0 });
 }
 export function openReplay(replay: ReplayTarget) {
   visit({ tab: "replay", replay, preview: null });

@@ -140,6 +140,27 @@ fn study_merges_accounts_without_counting_remote_spectators_or_strangers() -> ba
 }
 
 #[test]
+fn study_exact_match_intersects_text_and_does_not_match_a_player_id() -> bax_store::Result<()> {
+    let mut db = Store::open_in_memory()?;
+    local(&mut db, 42, Some(31), Team::Bravo)?;
+    local(&mut db, 99, Some(31), Team::Bravo)?;
+    let mut f: StudyFilter =
+        serde_json::from_str(r#"{"matchId":42,"query":"42"}"#).expect("精确比赛号筛选");
+    let index = StudyCache::default().load(&db, &f)?;
+    let page = index.page(&f, 1, 0, never);
+    assert_eq!(page.total, 1);
+    assert_eq!(page.rows[0].match_id, MatchId(42));
+    f.query = Some("Brook".into());
+    assert_eq!(index.page(&f, 1, 0, never).total, 1);
+    f.query = Some("unrelated".into());
+    assert_eq!(index.page(&f, 1, 0, never).total, 0);
+    f.query = None;
+    f.favorite = Some(true);
+    assert_eq!(index.page(&f, 1, 0, never).total, 0);
+    Ok(())
+}
+
+#[test]
 fn study_aggregates_before_paging_and_intersects_every_filter() -> bax_store::Result<()> {
     let mut db = Store::open_in_memory()?;
     for id in 1..=123 {

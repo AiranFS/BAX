@@ -88,7 +88,7 @@ export function createStudyDemo(params: URLSearchParams, hasReplay: (id: number)
       const j = r.journal;
       const relation = (p: typeof roster[number]) => p.id === r.selfId || r.selfTeam === "spectators"
         ? "other" : p.team === r.selfTeam ? "teammate" : "opponent";
-      return (["mode", "outcome", "map", "version", "faction"] as const).every(k => f[k] == null || f[k] === r[k])
+      return (["matchId", "mode", "outcome", "map", "version", "faction"] as const).every(k => f[k] == null || f[k] === r[k])
         && (f.from == null || r.at != null && r.at >= f.from)
         && (f.to == null || r.at != null && r.at < f.to)
         && (!f.day || r.at != null && localDay(r.at) === f.day)

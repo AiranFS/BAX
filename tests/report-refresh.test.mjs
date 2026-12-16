@@ -387,24 +387,90 @@ test('late manual report requests cannot overwrite the next report or disable it
   } finally { app.unmount(); }
 });
 
-test('history uses scoped account metadata for a direct selection beyond the first page', async () => {
+test('scoped selection outside the loaded list keeps query and hides actions until account confirmation', async () => {
   const nav = historyNavigation('', ref(777));
-  nav.historyFilter.value = { personal: true, accountId: 12, mode: 'ranked' };
-  nav.directMatch.value = true;
-  const rows = Array.from({length: 101}, (_, i) => ({ matchId: i + 1, report: { state: 'ready' } }));
-  const direct = { matchId: 777, report: { state: 'ready' }, selfTeam: 'alpha', selfId: 12 };
+  const original = { personal: true, accountId: 12, mode: 'ranked', query: 'Brook', favorite: true };
+  nav.historyFilter.value = original;
+  const target = { matchId: 777, report: { state: 'ready' }, selfTeam: 'alpha', selfId: 12 };
+  const rows = Array.from({ length: 100 }, (_, i) => ({ ...target, matchId: i + 1 }));
+  let release;
   const history = component('HistoryPanel', { useSnapshot: () => shallowRef(snapshotData()), errorText: String, commands: {
-    studyPage: async (filter, limit) => ({ filter, rows: filter.query === '777' && filter.accountId === 12 ? [direct] : rows.slice(0, limit), total: 102 }),
+    studyPage: async (filter, limit) => {
+      if (filter.matchId != null) {
+        assert.deepEqual({ ...filter }, { ...original, matchId: 777 });
+        assert.equal(limit, 1);
+        return new Promise(resolve => { release = value => resolve(studyPage(value ? [target] : [])); });
+      }
+      return { filter, rows, total: 622 };
+    },
   } }, { './navigation': nav });
   const app = renderer.createApp(history); app.mount({});
   try {
-    await flush(); await flush();
-    const state = app._instance.setupState;
-    assert.equal(state.rows.length, 100);
-    assert.equal(state.reportRow.selfId, 12);
-    nav.selectMatch(2);
     await flush();
+    const state = app._instance.setupState;
+    assert.equal(state.reportId, null);
+    release(true); await flush();
+    assert.equal(state.reportRow.selfId, 12);
+    assert.equal(state.reportId, 777);
+    await state.load(); await flush();
+    assert.equal(state.reportId, 777, 'refresh keeps the already confirmed report mounted');
+    release(false); await flush();
+    assert.equal(state.reportId, 1, 'missing exact row falls back to a matching game');
+    nav.selectMatch(777);
+    await flush();
+    assert.equal(state.reportId, null);
+    nav.selectMatch(2);
+    release(true); await flush();
     assert.equal(state.reportRow.matchId, 2);
+  } finally { app.unmount(); }
+});
+
+test('removing a scoped favorite clears its report; standalone lookup can still open an out-of-scope id', async () => {
+  const nav = historyNavigation('', ref(777));
+  nav.historyFilter.value = { personal: true, accountId: 12, favorite: true };
+  let rows = [{ matchId: 777, report: { state: 'ready' }, selfId: 12 }];
+  const history = component('HistoryPanel', { useSnapshot: () => shallowRef(snapshotData()), errorText: String, commands: {
+    studyPage: async () => studyPage(rows),
+  } }, { './navigation': nav });
+  const app = renderer.createApp(history); app.mount({});
+  try {
+    const state = app._instance.setupState;
+    await flush();
+    assert.equal(state.reportId, 777);
+    rows = [];
+    await state.load(); await flush();
+    assert.equal(nav.selectedMatch.value, null);
+    assert.equal(state.reportId, null);
+    nav.historyFilter.value = {};
+    nav.selectMatch(888, true);
+    await flush();
+    assert.equal(state.reportId, 888);
+    assert.equal(state.reportRow, null);
+  } finally { app.unmount(); }
+});
+
+test('switching account with the same requested ID invalidates the delayed previous scope', async () => {
+  const nav = historyNavigation('', ref(777));
+  nav.historyFilter.value = { personal: true, accountId: 12, query: '777' };
+  const replies = new Map();
+  const history = component('HistoryPanel', { useSnapshot: () => shallowRef(snapshotData()), errorText: String, commands: {
+    studyPage: async filter => {
+      if (filter.matchId != null) return new Promise(resolve => replies.set(filter.accountId,
+        () => resolve(studyPage([{ matchId: 777, selfId: filter.accountId, report: { state: 'ready' } }]))));
+      return { filter, rows: Array.from({ length: 100 }, (_,i) => ({ matchId: i+1, report: { state: 'ready' } })), total: 602 };
+    },
+  } }, { './navigation': nav });
+  const app = renderer.createApp(history); app.mount({});
+  try {
+    const state = app._instance.setupState;
+    await flush();
+    nav.historyFilter.value = { ...nav.historyFilter.value, accountId: 13 };
+    await flush();
+    replies.get(12)(); await flush();
+    assert.equal(state.reportId, null);
+    replies.get(13)(); await flush();
+    assert.equal(state.reportRow.selfId, 13);
+    assert.equal(state.reportId, 777);
   } finally { app.unmount(); }
 });
 
@@ -674,6 +740,7 @@ test('history refresh keeps all requested pages when it overtakes an outstanding
   const history = component('HistoryPanel', { useSnapshot: () => snapshot, archivedReplay, commands: {
     studyPage: async (filter, limit, offset) => {
       assert.ok(limit <= 500);
+      if (filter.matchId != null) return studyPage(source.filter(row => row.matchId === filter.matchId));
       const page = source.slice(offset, offset + limit);
       if (hold) { hold = false; await new Promise(resolve => { release = resolve; }); }
       return studyPage(page, source.length);

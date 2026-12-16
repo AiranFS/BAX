@@ -38,6 +38,8 @@ pub struct StudyFilter {
     pub to: Option<Timestamp>,
     pub day: Option<String>,
     pub query: Option<String>,
+    // 直接打开历史中较早的比赛时补读单行，与原搜索词取交集。
+    pub match_id: Option<MatchId>,
     pub mode: Option<MatchMode>,
     pub map: Option<String>,
     pub version: Option<String>,

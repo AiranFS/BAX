@@ -1,7 +1,7 @@
 import type { StudyFilter } from "../../shared/bindings/StudyFilter";
 
 export function emptyFilter(): StudyFilter {
-  return { personal: false, accountId: null, from: null, to: null, day: null, query: null, mode: null,
+  return { personal: false, accountId: null, from: null, to: null, day: null, query: null, matchId: null, mode: null,
     map: null, version: null, faction: null, specs: null, spec: null, player: null, relation: null,
     teammateId: null, outcome: null, report: null, hasReplay: null, favorite: null, tag: null, note: null,
     hasNote: null, queue: null };

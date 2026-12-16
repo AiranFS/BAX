@@ -49,7 +49,8 @@ impl<'a> Search<'a> {
         let f = self.filter;
         let r = &g.row;
         let j = &r.journal;
-        f.from.is_none_or(|from| r.at.is_some_and(|at| at >= from))
+        f.match_id.is_none_or(|id| id == r.match_id)
+            && f.from.is_none_or(|from| r.at.is_some_and(|at| at >= from))
             && f.to.is_none_or(|to| r.at.is_some_and(|at| at < to))
             && f.day.as_ref().is_none_or(|day| g.day.as_ref() == Some(day))
             && f.map.as_ref().is_none_or(|map| r.map.as_ref() == Some(map))

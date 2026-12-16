@@ -387,7 +387,7 @@ function pendingText(row: StudyRow | null | undefined): string {
               </thead>
               <tbody>
                 <template v-for="p in scoreboard.filter(p => p.team === team)" :key="p.id">
-                  <tr :class="{ self: p.id === (perspectiveId ?? view.selfId), 'replay-player': destructions }" @click="toggleReplayPlayer(p.id)">
+                  <tr :class="{ self: p.id === replayObserver, 'replay-player': destructions }" @click="toggleReplayPlayer(p.id)">
                     <th scope="row" class="left">
                       <div class="score-player">
                         <button v-if="destructions" type="button" class="disclose" :aria-label="tr('{0}的单位摧毁明细', name(p))"
@@ -489,7 +489,7 @@ function pendingText(row: StudyRow | null | undefined): string {
         </thead>
         <tbody>
           <template v-for="p in players" :key="p.id">
-            <tr class="player" tabindex="0" :aria-expanded="expanded === p.id" :aria-controls="`player-units-${p.id}`" :class="{ self: p.id === (perspectiveId ?? view.selfId), open: expanded === p.id }" @click="expanded = expanded === p.id ? null : p.id" @keydown.enter.self="expanded = expanded === p.id ? null : p.id" @keydown.space.self.prevent="expanded = expanded === p.id ? null : p.id">
+            <tr class="player" tabindex="0" :aria-expanded="expanded === p.id" :aria-controls="`player-units-${p.id}`" :class="{ self: p.id === replayObserver, open: expanded === p.id }" @click="expanded = expanded === p.id ? null : p.id" @keydown.enter.self="expanded = expanded === p.id ? null : p.id" @keydown.space.self.prevent="expanded = expanded === p.id ? null : p.id">
               <td class="left">
                 <div class="player-labels">
                   <span class="swatch" :style="{ background: playerColor(p.id) }" />
