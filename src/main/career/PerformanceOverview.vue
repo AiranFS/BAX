@@ -9,7 +9,7 @@ import { includesStrength, ratingMode } from "../../shared/player-display";
 import { usePlayerValues } from "../../shared/usePlayerValues";
 import { ratio } from "../../shared/format";
 import { metricLabel, eloLabel, studyLabels, winRateLabel } from "../study/labels";
-import { valueRatio, type PerformanceStats, type RadarValues } from "./performance";
+import { valueRatio, performanceStats, peerPercent } from "./performance";
 import PerformanceRadar from "./PerformanceRadar.vue";
 
 const props = defineProps<{
@@ -18,8 +18,7 @@ const props = defineProps<{
   elo?: number | null;
   before?: number | null;
   delta?: number | null;
-  stats: PerformanceStats;
-  radar: RadarValues;
+  analysis: CareerSummary;
   career: CareerSummary;
   recent?: StudyRow[];
 }>();
@@ -43,15 +42,25 @@ const streak = computed(() => {
 });
 const form = computed(() => (props.recent ?? []).filter(r => r.at != null).slice(0, 10).reverse());
 const winRate = computed(() => winRateLabel(props.career.totals.winRate ?? null, true));
-const kd = computed(() => ratio(valueRatio(props.stats)));
+const history = computed(() => props.analysis !== props.career);
+const radar = computed(() => props.analysis.radar);
 const metrics = computed(() => {
-  const s = props.stats;
-  const fmt = metricLabel;
+  const s = performanceStats(props.analysis);
+  const item = (key: keyof CareerSummary["percentiles"], label: string, value: string) => {
+    const rank = props.analysis.percentiles[key];
+    const percent = peerPercent(rank);
+    return { key, label, value, note: percent ? tr("超过 {0} 的玩家", percent) : tr("样本不足"),
+      detail: rank.players ? tr("同场玩家中超过 {0} / {1} 人。", rank.beaten, rank.players) : tr("暂无可比较的样本") };
+  };
   return [
-    [tr("摧毁分"), fmt(s.destructionScore)], [tr("损失分"), fmt(s.lossScore)], [tr("出兵分"), fmt(s.spawnedScore)],
-    [tr("价值比"), kd.value],
-    [tr("击毁 / 损失"), fmt(s.kills, 1) + " / " + fmt(s.losses, 1)],
-    [tr("占点"), fmt(s.objectives, 1)], [tr("补给队友") + " (kg)", fmt(s.suppliedAllies)],
+    item("destructionScore", tr("摧毁分"), metricLabel(s.destructionScore)),
+    item("lossScore", tr("损失分"), metricLabel(s.lossScore)),
+    item("spawnedScore", tr("出兵分"), metricLabel(s.spawnedScore)),
+    item("valueRatio", tr("价值比"), ratio(valueRatio(s))),
+    item("kills", tr("摧毁"), metricLabel(s.kills, 1)),
+    item("losses", tr("损失"), metricLabel(s.losses, 1)),
+    item("objectives", tr("占点"), metricLabel(s.objectives, 1)),
+    item("suppliedAllies", tr("补给队友") + " (kg)", metricLabel(s.suppliedAllies)),
   ];
 });
 </script>
@@ -90,18 +99,25 @@ const metrics = computed(() => {
       </div>
     </div>
     <div class="legend">
-      <span><i />{{ tr("区间场均") }}</span>
-      <button type="button" :aria-pressed="compare" @click="compare = !compare"><i />{{ tr("参考基准") }}</button>
+      <span><i />{{ history ? tr("回看场均") : tr("区间场均") }}</span>
+      <span v-if="history" class="current"><i />{{ tr("当前区间") }}</span>
+      <button v-else type="button" :aria-pressed="compare" @click="compare = !compare"><i />{{ tr("参考基准") }}</button>
+      <slot name="rewind" />
       <div class="scope"><slot name="scope" /></div>
     </div>
     <slot name="method" />
     <div class="graphs">
-      <PerformanceRadar :values="radar.combat" :compare="compare" :reference-label="tr('参考基准')" />
-      <PerformanceRadar preference :values="radar.preferences" :compare="compare" :reference-label="tr('参考基准')" />
+      <PerformanceRadar :samples="radar" :values="radar.combat" :compare="!history && compare"
+        :reference-label="tr('参考基准')" :history="history" :comparison="history ? career.radar.combat : undefined" />
+      <PerformanceRadar preference :samples="radar" :values="radar.preferences" :compare="!history && compare"
+        :reference-label="tr('参考基准')" :history="history" :comparison="history ? career.radar.preferences : undefined" />
       <section class="metrics">
         <h3>{{ tr("场均数据") }}</h3>
         <dl>
-          <div v-for="[key, value] in metrics" :key="key"><dt>{{ key }}</dt><dd>{{ value }}</dd></div>
+          <div v-for="m in metrics" :key="m.key" :title="m.detail">
+            <dt>{{ m.label }}</dt>
+            <dd>{{ m.value }}<small>{{ m.note }}</small></dd>
+          </div>
         </dl>
       </section>
     </div>
@@ -137,24 +153,29 @@ const metrics = computed(() => {
 .form .draw { color: var(--bax-soft); }
 .form :is(.cancelled, .unknown) { background: transparent; outline: 1px solid currentColor; outline-offset: -1px; }
 .legend, .legend span, .legend button, .scope { display: flex; align-items: center; gap: .6em; }
-.legend { gap: .4em 1.15em; flex-wrap: wrap; padding: .85em 0 1.15em; }
+.legend { gap: .4em 1em; flex-wrap: wrap; padding: .7em 0 .85em; }
 .legend button { background: none; padding: 0; color: inherit; border: none; font: inherit; }
 .legend button:hover { color: var(--bax-fg); }
 .legend button[aria-pressed=false] { text-decoration: line-through; }
 .legend i { width: 1.55em; border-top: 2px solid var(--bax-accent-text); }
-.legend button i { border-top: 2px dashed currentColor; }
+.legend button i, .legend .current i { border-top: 2px dashed currentColor; }
 .scope { margin-left: auto; flex-wrap: wrap; }
-.graphs { display: grid; grid-template-columns: 1fr 1fr .7fr; padding-bottom: 1.2em; }
+.graphs { display: grid; grid-template-columns: 1fr 1fr .74fr; padding-bottom: .8em; }
 .graphs > :first-child { padding-right: 1.25em; }
 .graphs > :nth-child(2) { padding-inline: 1.25em; }
 .graphs > :not(:first-child) { border-left: 1px solid var(--bax-border); }
 .metrics { display: flex; flex-direction: column; padding-left: 1.3em; min-width: 0; }
 .metrics h3 { color: var(--bax-fg); margin: 0; font-size: 1.1em; font-weight: 670; }
-.metrics dl { margin: .65em 0 0; display: grid; flex: 1; grid-auto-rows: 1fr; }
+.metrics dl { margin: .38em 0 0; display: grid; flex: 1; grid-auto-rows: 1fr; }
 .metrics dl div { display: flex; align-items: center; justify-content: space-between; gap: .4em; min-height: 2.2em; }
 .metrics dl div + div { border-top: 1px solid var(--bax-divider); }
 .metrics dt { font-size: .94em; color: var(--bax-soft); }
-.metrics dd { font-size: 1.12em; font-weight: 650; text-align: right; margin: 0; }
+.metrics dd { font-size: 1.04em; font-weight: 650; text-align: right; margin: 0; line-height: 1.24; padding: .22em 0; }
+.metrics small { display: block; font-size: .78em; font-weight: 460; color: var(--bax-soft); }
+@container performance (min-width: 75em) {
+  .metrics dd { display: flex; align-items: baseline; gap: .65em; }
+  .metrics small { min-width: 8.6em; }
+}
 @container performance (max-width: 56em) {
   .graphs { grid-template-columns: 1fr 1fr; }
   .graphs > :nth-child(2) { padding-right: 0; }
@@ -164,6 +185,13 @@ const metrics = computed(() => {
   .grade strong { font-size: 7.2cqi; }
   .grade b { font-size: 1.1em; }
   .kpi { padding-left: 1.6cqi; }
+}
+@container performance (min-width: 34em) and (max-width: 56em) {
+  .metrics dl { grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: .8em; }
+  .metrics dl div { display: grid; align-content: end; gap: .1em; padding: .35em 0; }
+  .metrics dl div:nth-child(-n+4) { border: 0; }
+  .metrics dd { text-align: left; font-size: 1.09em; }
+  .metrics small { margin-top: .15em; }
 }
 @container performance (max-width: 39em) {
   .hero { grid-template-columns: 1fr 1fr; row-gap: 1em; }

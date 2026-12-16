@@ -183,3 +183,21 @@ test('the anonymous poster uses two radars and integer ELO for both scopes', () 
     if (!card.match) assert.match(output, /ELO 走势/);
   }
 });
+
+test('the poster bar is the exact period win rate, absent on single matches and periods without decisions', () => {
+  const { careerCard, reportCard, drawCard } = share();
+  const summary = demo.career({ accountId: 202 });
+  function bar(card) {
+    const widths = [];
+    const context = new Proxy({
+      roundRect(x, y, w) { if (y === 696) widths.push(w); },
+      createLinearGradient: () => ({ addColorStop() {} }),
+    }, { get: (o, k) => o[k] ?? (() => {}) });
+    drawCard({ getContext: () => context }, card);
+    return widths;
+  }
+  assert.deepEqual(bar(careerCard(summary)), [1104, 1104 * (5 / 7)]);
+  assert.deepEqual(bar(reportCard(row)), []);
+  assert.deepEqual(bar(careerCard({ ...summary, totals: {...summary.totals, winRate: null} })), []);
+  assert.deepEqual(bar(careerCard({ ...summary, totals: {...summary.totals, winRate: 0} })), [1104]);
+});

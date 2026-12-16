@@ -1,3 +1,4 @@
+import type { CareerPercentile } from "../../shared/bindings/CareerPercentile";
 import type { CareerSummary } from "../../shared/bindings/CareerSummary";
 import type { FightPerformance } from "../../shared/bindings/FightPerformance";
 import type { MatchRating } from "../../shared/bindings/MatchRating";
@@ -5,6 +6,14 @@ import { axisRatio, type RadarAxis } from "../../shared/player-analysis";
 
 export type PerformanceStats = { [K in keyof FightPerformance]: number | null };
 export type RadarValues = { combat: (number | null)[]; preferences: (number | null)[] };
+
+export function peerPercent({ beaten, players }: CareerPercentile) {
+  if (!players) return null;
+  const pct = Math.round(beaten * 100 / players);
+  if (pct === 0 && beaten > 0) return "<1%";
+  if (pct === 100 && beaten < players) return ">99%";
+  return pct + "%";
+}
 
 export function performanceStats({ performance: p, totals }: CareerSummary): PerformanceStats {
   const mean = (sum: number, count = totals.performanceSamples) => count ? sum / count : null;

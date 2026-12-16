@@ -1,11 +1,7 @@
-<script lang="ts">
-import { commands, type RadarDistributions } from "./engine";
-import { distributionCache, radarDetail, surpassedPercent } from "./radar-tip";
-const readSamples = distributionCache(commands.radarDistributions);
-</script>
 <script setup lang="ts">
 import { locale, tr } from "../i18n/vue";
-import { computed, ref, shallowRef, useId, watch } from "vue";
+import { computed, useId } from "vue";
+import { axisValue, useRadarTips } from "./useRadarTips";
 import HoverTip from "./HoverTip.vue";
 
 import { useRadarBaselines } from "./settings";
@@ -19,23 +15,6 @@ const chartDescription = computed(() => props.team ? tr("，实线为队员场�
 const hatchId = useId();
 const snapshot = useSnapshot();
 const baselines = useRadarBaselines(snapshot);
-const tipOpen = ref(false);
-const samples = shallowRef<RadarDistributions>();
-const revision = computed(() => {
-  const a = snapshot.value?.archive;
-  return [a?.reportSeq, a?.contextSeq, a?.resetSeq].join(":");
-});
-watch([tipOpen, revision], async ([open, rev], _, cleanup) => {
-  if (!open || passive.value || props.team) return;
-  let current = true;
-  cleanup(() => { current = false; });
-  try {
-    const next = await readSamples(rev);
-    if (current) samples.value = next;
-  } catch {
-    if (current) samples.value = undefined;
-  }
-});
 const axes = computed(() => calibratedAxes(props.axes, baselines.value));
 const ratios = computed(() => props.values.map((value,i) =>
   value == null || !props.games ? null : axisRatio(axes.value[i],value)));
@@ -51,33 +30,16 @@ const grid = (r:number) => ring(props.axes.map(() => r));
 const points = computed(() => ratios.value.map((n,i) => n == null ? null : position(i,68*(n/max.value))));
 const complete = computed(() => points.value.every(p => p != null));
 const shape = computed(() => points.value.flatMap(p => p ? [p.x+","+p.y] : []).join(" "));
-const format = (v:number) => v.toLocaleString(locale.value,{maximumFractionDigits:1});
-function displayValue(i:number, compact = false) {
-  const value = props.values[i];
-  if (!props.games || value == null) return "–";
-  const { key, unit } = axes.value[i];
-  if (compact && locale.value === "en" && key === "objectives") return format(value);
-  if (compact && key === "efficiency") return format(value)+tr("/分钟");
-  return format(value)+(unit === "%" ? "" : " ")+unit;
-}
 const benchmark = computed(() => ring(axes.value.map(axis => 68 * axisRatio(axis, referenceValue(axis)) / max.value)));
-const combatHints: Record<string,string> = {
-  get destructionPer45() { return tr("只取至少 15 分钟的排位。每场用官方击毁分（摧毁敌方单位的价值）除以实际分钟数，再乘以 45，各场取等权平均。"); },
-  get objectives() { return tr("每场战报记录的占点次数。"); },
-  get lossPer45() { return tr("只取至少 15 分钟的排位。每场用官方损失分除以实际分钟数，再乘以 45，各场取等权平均。损失越少，点越靠外。"); },
-  get efficiency() { return tr("每场的官方累计出兵分（含回收架次）除以整场分钟数，再对有效对局取平均。"); },
-};
+function displayValue(i: number, compact = false) {
+  return axisValue(axes.value[i], props.games ? props.values[i] : null, compact);
+}
+const { tips: axisTips, tipOpen } = useRadarTips(() => ({
+  axes: axes.value, values: props.values, games: props.games, destructionGames: props.destructionGames,
+  lossGames: props.lossGames, efficiencyGames: props.efficiencyGames, passive: passive.value, team: props.team,
+}));
 const tips = computed(() => [
-  ...axes.value.map((axis,i) => {
-    const rule = combatHints[axis.key] ?? tr("仅统计出兵价值可核对的排位对局。每场用{0}的累计出兵价值（含回收架次）除以八类作战单位的出兵价值总和，再取场均。", axis.label);
-    const reference = referenceValue(axis).toLocaleString(locale.value, { maximumFractionDigits: 3 });
-    const withUnit = (n: string) => n + " " + axis.unit;
-    const count = axis.key === "destructionPer45" ? props.destructionGames : axis.key === "lossPer45" ? props.lossGames : axis.key === "efficiency" ? props.efficiencyGames : props.team ? props.games : undefined;
-    const sample = count == null ? "" : props.team ? tr("有效样本 {0} 人场。", count) : tr("有效对局 {0} 场。", count);
-    const percent = surpassedPercent(samples.value?.[axis.key]?.values, props.games ? props.values[i] : null, axis.lowerIsBetter);
-    return {key:axis.key,title:axis.label,detail:radarDetail(percent, displayValue(i), withUnit(reference),
-      withUnit(format(axis.low)), withUnit(format(axis.base)), rule + (sample ? " " + sample : ""))};
-  }),
+  ...axisTips.value,
   {key:"average",title:averageLabel.value,detail:props.team ? tr("先算每名队员的历史排位场均，再对有有效样本的队员等权平均。") : tr("实线表示玩家在有效归档对局中的场均值。轴旁标注实际数值。")},
   {key:"baseline",title:tr("参考基准"),detail:tr("虚线连接各轴参考值，默认取玩家场均的 P50。参考值对应一半半径，两侧分别按低值与高值缩放。表现超出外圈时全图等比扩展。")},
 ]);

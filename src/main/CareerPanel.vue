@@ -14,7 +14,7 @@ import { eloLabel } from "./study/labels";
 import { careerFilter, periods, type CareerView } from "./career/model";
 import { snapshotRange } from "./career/trend";
 import { useCareer } from "./career/read";
-import { performanceStats } from "./career/performance";
+import { useRewind } from "./career/rewind";
 import { includesStrength, ratingMode } from "../shared/player-display";
 import { usePlayerValues } from "../shared/usePlayerValues";
 import PerformanceOverview from "./career/PerformanceOverview.vue";
@@ -27,7 +27,8 @@ const today = computed(() => localDay(now.value));
 const { summary, recent, loading, failure, recentFailure, load } = useCareer(commands);
 const range = computed(() => snapshotRange(summary.value?.ratings ?? [], recent.value[0]));
 const totals = computed(() => summary.value?.totals);
-const stats = computed(() => summary.value && performanceStats(summary.value));
+const { cursor, points, point, past, loading: rewinding, failed: rewindFailed } = useRewind(summary, commands.careerSummary);
+const analysis = computed(() => past.value ?? summary.value);
 const account = computed(() => summary.value?.filter.accountId);
 const strengths = usePlayerValues(() => includesStrength(ratingMode(snapshot.value, "profile")) && account.value != null
   ? [account.value] : [], commands.strengthRatings);
@@ -104,7 +105,7 @@ const when = computed(() => new Intl.DateTimeFormat(locale.value, {
       {{ tr("战绩读取失败") }}：{{ errorText(failure) }}
       <button type="button" @click="refresh">{{ tr("重试") }}</button>
     </div>
-    <template v-if="summary && totals && stats">
+    <template v-if="summary && totals && analysis">
       <div v-if="summary.filter.accountId == null" class="empty">
         <h2>{{ tr("尚未识别本人账号") }}</h2>
         <p>{{ tr("进入一次对局或在比赛记录中导入本机日志，BAX 会从日志识别你的账号。") }}</p>
@@ -120,47 +121,55 @@ const when = computed(() => new Intl.DateTimeFormat(locale.value, {
         </div>
         <template v-else>
           <PerformanceOverview :player-id="account" :strength="strength" :career="summary" :recent="recent"
-            :stats="stats" :radar="summary.radar" :elo="elo" :before="opening" :delta="totals.ratingDelta">
+            :analysis="analysis" :elo="elo" :before="opening" :delta="totals.ratingDelta">
+            <template v-if="point" #rewind>
+              <span class="as-of" role="status">
+                {{ rewindFailed ? tr("回看读取失败") : when.format(point.at) + " " + (point.phase === "after" ? tr("赛后") : tr("赛前")) }}
+                {{ rewinding ? "…" : past ? " · " + tr("{0} 场", past.totals.total) : "" }}
+              </span>
+              <button class="live" type="button" @click="cursor = null">{{ tr("回到当前") }}</button>
+            </template>
             <template #scope>
-              <span>{{ tr("{0} 场排位", totals.total) }}</span>
+              <span v-if="!point">{{ tr("{0} 场排位", totals.total) }}</span>
               <button type="button" class="plain" :aria-expanded="!!view.methodOpen"
                 @click="view = { ...view, methodOpen: !view.methodOpen }">{{ tr("统计口径") }} {{ view.methodOpen ? "▴" : "▾" }}</button>
-              <button type="button" class="link" @click="openStudyHistory(summary.filter)">{{ tr("查看比赛") }}</button>
+              <button type="button" class="link" :disabled="rewinding || rewindFailed || !analysis.totals.total" @click="openStudyHistory(analysis.filter)">{{ tr("查看比赛") }}</button>
             </template>
             <template #method>
               <div v-if="view.methodOpen" class="method hint">
                 <div class="row">
-                  <strong>{{ tr("本人参赛 {0} 场，确认排位 {1} 场", summary.coverage.total, totals.total) }}</strong>
-                  <span v-if="summary.filter.from != null && summary.filter.to != null">
-                    {{ localDay(summary.filter.from) }} – {{ localDay(summary.filter.to - 1) }}</span>
-                  <span v-if="totals.dated < totals.total">{{ tr("日期未知 {0}", totals.total - totals.dated) }}</span>
-                  <span>{{ tr("本机日志 {0}", totals.total - totals.remoteOnly) }}</span>
-                  <span>{{ tr("仅远端战报 {0}", totals.remoteOnly) }}</span>
-                  <span>{{ tr("有战报 {0}", totals.ready) }}</span>
+                  <strong>{{ tr("本人参赛 {0} 场，确认排位 {1} 场", analysis.coverage.total, analysis.totals.total) }}</strong>
+                  <span v-if="analysis.filter.from != null && analysis.filter.to != null">
+                    {{ localDay(analysis.filter.from) }} – {{ localDay(analysis.filter.to - 1) }}</span>
+                  <span v-if="analysis.totals.dated < analysis.totals.total">{{ tr("日期未知 {0}", analysis.totals.total - analysis.totals.dated) }}</span>
+                  <span>{{ tr("本机日志 {0}", analysis.totals.total - analysis.totals.remoteOnly) }}</span>
+                  <span>{{ tr("仅远端战报 {0}", analysis.totals.remoteOnly) }}</span>
+                  <span>{{ tr("有战报 {0}", analysis.totals.ready) }}</span>
                 </div>
                 <p>{{ tr("本机日志与本人参赛的归档战报按对局 ID 合并。") }}
                   {{ tr("胜率只计已判胜负的场次。ELO 净变化只计有记录的逐局增减，峰值取已知赛前和赛后分数。") }}
                   {{ tr("缺少记录时显示 –。时间未知的比赛仅计入全部时间，连胜负和每日统计只看日期已知的比赛。") }}</p>
+                <p>{{ tr("场均数据与所选对局中其他玩家的场均值比较，每人计一次。损失数和损失分越低越好，同分不计入超过人数。雷达悬停提示以本机归档为参照。") }}</p>
                 <p>{{ tr("评级取账号当前值。击毁和生存仅计时长至少 15 分钟的比赛，效率按每分钟出兵分计算。") }}
                   {{ tr("单位偏好取各兵种出兵价值占比的场均值。") }}</p>
                 <div class="row">
-                  <span>{{ tr("取消 {0} · 未判定 {1}", totals.cancelled, totals.unknown) }}</span>
-                  <span>{{ tr("净 ELO") }} {{ totals.rated }} / {{ totals.total }}</span>
-                  <span>{{ tr("最长连胜 / 连败") }} {{ summary.streaks.longestWin }} / {{ summary.streaks.longestLoss }}</span>
+                  <span>{{ tr("取消 {0} · 未判定 {1}", analysis.totals.cancelled, analysis.totals.unknown) }}</span>
+                  <span>{{ tr("净 ELO") }} {{ analysis.totals.rated }} / {{ analysis.totals.total }}</span>
+                  <span>{{ tr("最长连胜 / 连败") }} {{ analysis.streaks.longestWin }} / {{ analysis.streaks.longestLoss }}</span>
                 </div>
                 <div class="row">
                   <strong>{{ tr("有效场次") }}</strong>
-                  <span>{{ tr("场均表现") }} {{ totals.performanceSamples }}</span>
-                  <span>{{ tr("击毁") }} {{ summary.radar.destructionGames }}</span>
-                  <span>{{ tr("生存") }} {{ summary.radar.lossGames }}</span>
-                  <span>{{ tr("效率") }} {{ summary.radar.efficiencyGames }}</span>
-                  <span>{{ tr("单位偏好") }} {{ summary.radar.preferenceGames }}</span>
+                  <span>{{ tr("场均表现") }} {{ analysis.totals.performanceSamples }}</span>
+                  <span>{{ tr("击毁") }} {{ analysis.radar.destructionGames }}</span>
+                  <span>{{ tr("生存") }} {{ analysis.radar.lossGames }}</span>
+                  <span>{{ tr("效率") }} {{ analysis.radar.efficiencyGames }}</span>
+                  <span>{{ tr("单位偏好") }} {{ analysis.radar.preferenceGames }}</span>
                 </div>
               </div>
             </template>
           </PerformanceOverview>
           <CareerBreakdown :summary="summary">
-            <EloHistory :summary="summary" />
+            <EloHistory v-model="cursor" :summary="summary" :points="points" />
             <div v-if="totals.dated" class="snapshots row hint">
               <button v-for="point in range.points" :key="point.matchId + point.phase" type="button"
                 :title="tr('查看比赛 {0}', point.matchId)" @click="openStudyHistory(summary.filter, point.matchId)">
@@ -225,6 +234,8 @@ select:hover { border-color: var(--bax-accent); }
 }
 .plain { color: var(--bax-soft); background: transparent; border: 0; font: inherit; padding: .2em .25em; }
 .plain:hover { color: var(--bax-fg); }
+.as-of { color: var(--bax-fg); }
+.live { border: 0; padding: .15em .4em; font-size: 1em; color: var(--bax-accent-text); background: var(--bax-selected-bg); }
 .peak { margin-left: auto; }
 .career :deep(.link) {
   padding: .22em .35em;

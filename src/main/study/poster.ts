@@ -149,6 +149,8 @@ export function drawCard(canvas: HTMLCanvasElement, card: ShareCard, options: Op
   } else {
     text(510, 646, trend.length ? ratingLabel(card.after) : tr("暂无数据"), 580, 35, ink);
   }
-  box(48, 696, 1104, 2, accent + "44");
-  box(48, 696, 136, 2, accent);
+  if (card.winRate != null) {
+    box(48, 696, 1104, 5, ink + "33");
+    if (card.winRate > 0) box(48, 696, 1104 * card.winRate, 5, accent);
+  }
 }

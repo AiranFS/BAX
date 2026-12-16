@@ -12,7 +12,7 @@ export { drawCard } from "./poster";
 
 type Metric = { label: string; value: string; samples?: number };
 export type ShareCard = {
-  match: boolean; scope: string; record: string; ratio: string;
+  match: boolean; winRate: number | null; scope: string; record: string; ratio: string;
   before: number | null; after: number | null; delta: number | null; trend: number[];
   heading: string; period: string; title: string; summary: string;
   result: string; detail: string; metrics: Metric[]; footer: string;
@@ -44,7 +44,7 @@ export function reportCard(r: StudyRow | null): ShareCard | null {
   const values = [p?.kills, p?.destructionScore, p?.lossScore, p?.losses, p?.objectives, p?.suppliedAllies];
   const title = publicMap(r.map) ?? tr("地图未知");
   return {
-    match: true, scope: title + "  /  " + (r.durationMs == null ? "–" : mmss(r.durationMs)),
+    match: true, winRate: null, scope: title + "  /  " + (r.durationMs == null ? "–" : mmss(r.durationMs)),
     record: tr(studyLabels.mode[r.mode]), ratio: ratingLabel(p && valueRatio(p)),
     before: integer(r.ratingBefore), after: integer(r.ratingAfter), delta: integer(r.ratingDelta), trend: [],
     heading: tr("单场战报"), period: r.at == null ? tr("时间未知") : localDay(r.at),
@@ -75,7 +75,7 @@ export function careerCard(s: CareerSummary): ShareCard | null {
   const delta = trend.length > 1 && before != null && after != null ? after - before : null;
   const record = tr("{0} 胜 {1} 负 {2} 平", t.wins, t.losses, t.draws);
   return {
-    match: false, scope: period + "  /  " + tr("{0} 场", t.total), record,
+    match: false, winRate: t.winRate, scope: period + "  /  " + tr("{0} 场", t.total), record,
     ratio: ratingLabel(valueRatio(avg)),
     before, after, delta, trend,
     heading: tr("排位战绩"), period,
