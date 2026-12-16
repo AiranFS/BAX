@@ -23,7 +23,7 @@ import PlayerBadges from "../shared/PlayerBadges.vue";
 import { countries } from "../../crates/bax-engine/src/spec-units.json";
 import Sparkline from "./Sparkline.vue";
 import SpecIcon from "../shared/SpecIcon.vue";
-import { includesStrength, ratingMode } from "../shared/player-display";
+import { badgeNames, displaySettings, includesStrength, ratingMode, visibleBadges } from "../shared/player-display";
 import PlayerRatingBadge from "../shared/PlayerRatingBadge.vue";
 import PlayerBanBadge from "./PlayerBanBadge.vue";
 import type { PlayerRating } from "../shared/usePlayerRatings";
@@ -68,6 +68,17 @@ const noteDraft = computed({
 const refreshingPlayers = reactive(new Set<number>());
 const refreshing = computed(() => refreshingPlayers.has(props.id));
 const snapshot = useSnapshot();
+const badgeRow = computed(() => archiveBadges(props.id, snapshot.value?.current, detail.value?.profile, detail.value?.traceCount));
+const badges = computed(() => visibleBadges(badgeRow.value, displaySettings(snapshot.value), "profile", {
+  observedWarnings: detail.value?.observedWarnings,
+  observations: detail.value?.warningEvidence,
+  currentMatchId: snapshot.value?.current?.matchId,
+}));
+const showTrace = computed(() => badges.value.some(tag => tag.symbol === "标"));
+const traceCheckedAt = computed(() => badgeRow.value.traceCount === detail.value?.traceCount ? detail.value?.traceCheckedAt : null);
+function checkedTime(at: number) {
+  return new Date(at).toLocaleString(locale.value, { dateStyle: "medium", timeStyle: "short", hour12: false });
+}
 const showStrength = computed(() => includesStrength(ratingMode(snapshot.value, "profile")));
 const pageActive = ref(true);
 const profileMaxAge = 24 * 60 * 60 * 1000;
@@ -248,7 +259,7 @@ async function refresh(id: number, manual = true) {
           <h2 :class="{ 'banned-nickname': detail?.profile?.rank === -1 && nickname }">{{ title }}</h2>
           <PlayerBanBadge v-if="detail?.profile?.rank === -1" />
           <UnitPreferenceBadge :preference="preference" />
-          <PlayerBadges page="profile" :observed-warnings="detail?.observedWarnings" :row="archiveBadges(id, snapshot?.current, detail?.profile, detail?.traceCount)" />
+          <PlayerBadges page="profile" :observed-warnings="detail?.observedWarnings" :row="badgeRow" />
           <button v-if="detail" type="button" class="favorite" :aria-pressed="detail.isFavorite"
             :disabled="savingFavorites.has(id)" :aria-label="tr('收藏玩家')" :title="detail.isFavorite ? tr('取消收藏') : tr('收藏玩家')" @click="toggleFavorite">
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
@@ -278,11 +289,27 @@ async function refresh(id: number, manual = true) {
     <p v-if="missing && refreshing" class="hint" role="status">{{ tr("正在获取玩家资料…") }}</p>
     <p v-else-if="missing" class="hint">{{ tr("本地还没有这名玩家的资料。点击“刷新资料”可从 STB 获取。") }}</p>
 
+    <details v-if="detail && badges.length" :key="id" class="badge-evidence">
+      <summary>{{ tr("标记依据") }}</summary>
+      <section v-for="tag in badges" :key="tag.symbol">
+        <div class="row">
+          <strong>{{ badgeNames[tag.symbol] }}</strong>
+          <span class="hint">{{ tag.previous ? tr("历史标记") : tr("当前标记") }}</span>
+          <span v-if="tag.evidence" class="hint">{{ tr("本机记录于对局 {0} · {1}", tag.evidence.observedIn, checkedTime(tag.evidence.observedAt)) }}</span>
+          <span v-else-if="tag.symbol === '标' && traceCheckedAt != null" class="hint">{{ tr("标记查询时间 {0}", checkedTime(traceCheckedAt)) }}</span>
+          <span v-else-if="tag.symbol === '小' && detail.fetchedAt != null" class="hint">{{ tr("玩家资料 · {0}", checkedTime(detail.fetchedAt)) }}</span>
+          <span v-if="tag.evidence || (!tag.previous && !['标', '小', '作'].includes(tag.symbol))" class="hint">{{ tr("战报样本") }}</span>
+        </div>
+        <p>{{ tag.previous && !tag.evidence ? tr("旧记录只保留了标签，缺少依据和时间。") : tag.detail }}</p>
+      </section>
+      <small class="hint">{{ tr("标记仅供参考，请结合实际对局判断。") }}</small>
+    </details>
+
     <div v-if="detail" class="overview">
     <div class="stats">
       <div><label>ELO</label><span class="num big">{{ rating(detail.profile?.rating) }}</span></div>
       <div><label>{{ tr("等级") }}</label><span class="num">{{ detail.profile?.level ?? "–" }}</span></div>
-      <div v-if="detail.traceCount != null && detail.traceCount > 0" :title="detail.traceCheckedAt != null ? tr('标记查询时间 {0}', date(detail.traceCheckedAt)) : undefined"><label>{{ tr("BATrace 标记") }}</label><span class="num">{{ tr("{0} 次", detail.traceCount) }}</span></div>
+      <div v-if="showTrace" :title="traceCheckedAt != null ? tr('标记查询时间 {0}', checkedTime(traceCheckedAt)) : undefined"><label>{{ tr("BATrace 标记") }}</label><span class="num">{{ tr("{0} 次", badgeRow.traceCount) }}</span></div>
       <div><label>{{ tr("排名") }}</label><span class="num">{{ detail.profile?.rank ?? "–" }}</span></div>
       <div><label>{{ tr("排位场次") }}</label><span class="num">{{ detail.profile?.ratingGames ?? "–" }}</span></div>
       <div><label>{{ tr("胜率") }}</label><span class="num">{{ percent(detail.profile?.ranked?.winRate) }}</span></div>
@@ -381,6 +408,13 @@ async function refresh(id: number, manual = true) {
 .head h2 {
   margin: 0;
 }
+.badge-evidence { margin-top: calc(10px * var(--bax-density)); overflow-wrap: anywhere; }
+.badge-evidence summary { width: fit-content; cursor: pointer; color: var(--bax-link); padding: 3px 0; }
+.badge-evidence summary:hover { text-decoration: underline; }
+.badge-evidence summary:focus-visible { outline: 2px solid var(--bax-accent); outline-offset: 2px; }
+.badge-evidence section { margin-block: 8px; padding-top: 8px; border-top: 1px solid var(--bax-border); }
+.badge-evidence .row { flex-wrap: wrap; }
+.badge-evidence p { white-space: pre-line; line-height: 1.5; margin: 5px 0; font-variant-numeric: tabular-nums; }
 .dossier, .metadata { display: contents; }
 
 .faction-specs {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15em),1fr));gap:12px;}

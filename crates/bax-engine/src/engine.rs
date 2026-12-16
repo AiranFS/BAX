@@ -1481,13 +1481,14 @@ mod tests {
     }
 
     #[test]
-    fn health_replay_cache_counts_only_cached_replay_files() {
+    fn health_replay_cache_counts_only_cached_replay_files() -> std::io::Result<()> {
         let dir = tempfile::tempdir().expect("temp");
         let path = dir.path().join("replays");
         assert_eq!(replay_cache_bytes(&path), Some(0));
-        std::fs::create_dir(&path).unwrap();
-        std::fs::write(path.join("fight_12.replay.zip"), b"cached").unwrap();
-        std::fs::write(path.join("temp"), b"ignored").unwrap();
+        std::fs::create_dir(&path)?;
+        std::fs::write(path.join("fight_12.replay.zip"), b"cached")?;
+        std::fs::write(path.join("temp"), b"ignored")?;
         assert_eq!(replay_cache_bytes(&path), Some(6));
+        Ok(())
     }
 }

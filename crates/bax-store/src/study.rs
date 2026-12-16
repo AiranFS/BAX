@@ -310,7 +310,13 @@ mod tests {
             )?;
         }
         let store = Store::open(&path)?;
-        assert_eq!(store.reference("player-warning/13")?.unwrap().raw, "远、空");
+        assert_eq!(
+            store
+                .reference("player-warning/13")?
+                .expect("保存的标记")
+                .raw,
+            "远、空"
+        );
         assert!(store.warning_evidence(PlayerId(13))?.is_empty());
         Ok(())
     }

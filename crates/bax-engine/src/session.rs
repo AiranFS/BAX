@@ -2027,7 +2027,13 @@ fn health_same_match_replaces_the_observation_not_the_source_match() -> bax_stor
     assert_eq!(evidence[0].symbol, "挂");
     assert_eq!(evidence[0].detail, "对局 ID 91");
     assert_eq!(evidence[0].detail_en.as_deref(), Some("Match ID 91"));
-    assert_eq!(store.reference("player-warning/13")?.unwrap().raw, "挂");
+    assert_eq!(
+        store
+            .reference("player-warning/13")?
+            .expect("保存的标记")
+            .raw,
+        "挂"
+    );
     assert!(store.warning_evidence(PlayerId(24))?.is_empty());
     Ok(())
 }

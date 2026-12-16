@@ -505,6 +505,22 @@ export function installMock(options: { locked?: boolean; collapsed?: boolean; pl
       }
       case "reserve_reminder_id":
         return ++lastReminderId;
+      case "data_health": {
+        const count = (state: (typeof fixtureMatches)[number]["report"]["state"]) => fixtureMatches.filter(m => m.report.state === state).length;
+        return {
+          archive: {
+            logMatches: fixtureHistory.length, players: fixtureHits("").length, reports: count("ready"),
+            missing: count("pending") + count("gaveUp"), cancelled: count("cancelled"),
+            pending: count("pending"), retryable: count("gaveUp"), retryLimit: 10,
+          },
+          cacheBytes: 0, replayBytes: 4362076,
+        };
+      }
+      case "retry_missing_reports": {
+        const missed = fixtureHistory.filter(m => m.report.state === "gaveUp").slice(0, 10);
+        for (const row of missed) row.report = { state: "pending", attempts: 0, nextAt: Date.now() };
+        return missed.length;
+      }
       case "api_request_counts":
         return { stb: 128, batrace: 36, total: 164 };
       case "check_data_sources":
