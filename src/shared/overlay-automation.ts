@@ -6,11 +6,9 @@ import type { OverlayAppearance } from "./settings";
 export class OverlayAutomation {
   private identity = "";
   private stage = "";
-  readingRoster = false;
   private firstRosterAt: number | null = null;
 
   update(match: MatchView | null, settings: OverlayAppearance, now: number, dock: DockStage | null = null): boolean | null {
-    this.readingRoster = false;
     if (!settings.autoExpand || !match) {
       this.identity = ""; this.stage = "";
       return null;
@@ -23,14 +21,13 @@ export class OverlayAutomation {
     const remaining = match.clock ? match.clock.startAt - now : null;
     const threshold = Math.max(0, Math.min(180, settings.collapseBeforeBattleSecs)) * 1000;
     if (match.rosterKnown && this.firstRosterAt == null) this.firstRosterAt = now;
-    // 名单和部署时钟可能在同一份快照里。给名单十秒阅读时间，正式开战仍立即收起。
+    // 自由侧栏保留原来的阅读时间。自适应布局进入部署时立即让开加载区。
     const rosterRead = this.firstRosterAt != null && now - this.firstRosterAt >= 10_000;
-    this.readingRoster = match.rosterKnown && !rosterRead && (remaining == null || remaining > 0);
     const hasPlayers = match.rosterKnown || match.players.length > 0 || match.connectingNames.length > 0;
     const keepForecast = settings.airPredictionEnabled && !(dock && (match.mode === "custom" || match.mode === "pve"));
-    const foldDeployment = match.phase === "deployment" && (remaining == null
-      ? dock === "battle" && rosterRead
-      : remaining <= 0 || (remaining <= threshold && rosterRead));
+    const foldDeployment = match.phase === "deployment" && (dock === "battle"
+      ? remaining == null || remaining <= threshold
+      : remaining != null && (remaining <= 0 || (remaining <= threshold && rosterRead)));
     // Rust 的 RoomExited 已把连接改为 disconnected；退出优先于赛后展示。
     const stage = match.connection === "disconnected" ? "left"
       : match.phase === "ended" ? (settings.showPostMatch === false ? "noResult" : dock === "result" ? "summary" : "ended")

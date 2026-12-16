@@ -1,6 +1,6 @@
 // 预览用的虚构快照：一场进行中的 5v5，玩家状态覆盖各种情况。只在 dev/ 预览页里使用。
 
-import type { DockStage } from "../shared/overlay-layout";
+import type { DockAnchor } from "../shared/overlay-layout";
 import type { EncounterRow } from "../shared/bindings/EncounterRow";
 import type { HistoryRow } from "../shared/bindings/HistoryRow";
 import type { MatchReportView } from "../shared/bindings/MatchReportView";
@@ -521,10 +521,13 @@ export function adaptiveMatch(mode: PreviewMode, stage: PreviewStage) {
   return m;
 }
 
-export function previewDock(stage: DockStage, w: number, h: number, width: number, height: number) {
+export function previewDock(stage: DockAnchor, w: number, h: number, width: number, height: number) {
   const s = h / 1080;
   const left = (w - Math.min(w, h * 16 / 9)) / 2;
-  if (stage === "menu") return { x: (w - width) / 2, y: 32 * s };
+  if (stage === "menu") return { x: w - 40 * s - width, y: 1024 * s - height };
+  if (stage === "menuLeft") return { x: 224 * s, y: 1024 * s - height };
+  if (stage === "menuBelow") return { x: (w - width) / 2, y: 152 * s };
+  if (stage === "briefingRight") return { x: w - left - 120 * s - width, y: 16 * s };
   if (stage === "briefing") return { x: left + 120 * s, y: 16 * s };
   if (stage === "result") return { x: left + Math.min(w, 1920 * s) - 60 * s - width, y: 1064 * s - height };
   return w < 1.75 * h || width > 312 * s ? { x: w - 16 * s - width, y: 112 * s } : { x: left + 1620 * s - width, y: 8 * s };

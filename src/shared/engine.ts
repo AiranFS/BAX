@@ -167,7 +167,7 @@ export const commands = {
   ) => invoke<void>("set_overlay_hotspot", { hotspot, extra }),
   setOverlayVisible: (visible: boolean) => invoke<void>("set_overlay_visible", { visible }),
   /** 按内容调整悬浮窗大小，逻辑像素。开启吸附边缘时外壳保持贴着的边。 */
-  fitOverlay: (width: number, height: number, tooltipTop: number | null, dock: import("./overlay-layout").OverlayDock | null = null, tooltipBottom = 0) =>
+  fitOverlay: (width: number, height: number, tooltipTop: number | null, dock: import("./overlay-layout").DockPlacement | null = null, tooltipBottom = 0) =>
     invoke<void>("fit_overlay", { width, height, tooltipTop, dock, tooltipBottom }),
   openMainWindow: () => invoke<void>("open_main_window"),
   openBatracePlayer: (id: number) => invoke<void>("open_batrace_player", { id }),

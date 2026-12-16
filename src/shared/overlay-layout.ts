@@ -9,6 +9,24 @@ export type DockStage = "menu" | "briefing" | "battle" | "result";
 export interface GameViewport { x: number; y: number; width: number; height: number }
 export interface OverlayDock { stage: DockStage; viewport: GameViewport }
 
+// Layout and scale are per phase; the shell remembers drag offsets per anchor.
+export type DockAnchor = DockStage | "briefingRight" | "menuBelow" | "menuLeft";
+export interface DockPlacement { stage: DockAnchor; viewport: GameViewport }
+
+export function dockPlacement(dock: OverlayDock | null, mode: MatchMode, prefs: OverlayAppearance): DockPlacement | null {
+  if (!dock) return null;
+  if (dock.stage === "menu") {
+    const anchor = prefs.menuAnchor;
+    return anchor === "menuLeft" || anchor === "menuBelow" ? { ...dock, stage: anchor } : dock;
+  }
+  // live_mode cannot distinguish an ordinary ranked match from a custom one without spectators.
+  if (dock.stage === "briefing" && (prefs.briefingSide === "right" ||
+      (prefs.briefingSide !== "left" && (mode === "ranked" || mode === "unknown")))) {
+    return { ...dock, stage: "briefingRight" };
+  }
+  return dock;
+}
+
 // A missing sample during Alt+Tab must not send a free-sidebar resize or discard drag offsets.
 export function nextViewport(previous: GameViewport | null, sample: GameViewport | null) {
   if (!sample || (previous && sample.x === previous.x && sample.y === previous.y &&
@@ -16,14 +34,13 @@ export function nextViewport(previous: GameViewport | null, sample: GameViewport
   return sample;
 }
 
-export function dockStage(match: MatchView | null, prefs: OverlayAppearance, offline = false, cover = false, readingRoster = false): DockStage | null {
+export function dockStage(match: MatchView | null, prefs: OverlayAppearance, offline = false, cover = false): DockStage | null {
   if (!prefs.adaptiveLayout || offline || cover) return null;
   if (!match || match.connection === "disconnected") return "menu";
   switch (match.phase) {
     case "waitingRoom":
     case "loading": return "briefing";
-    // In game 1.3 the roster and deployment events can be just 14 ms apart.
-    case "deployment": return readingRoster && !match.rejoined ? "briefing" : "battle";
+    case "deployment":
     case "inBattle": return "battle";
     case "ended": return prefs.showPostMatch ? "result" : "menu";
     default: return null;

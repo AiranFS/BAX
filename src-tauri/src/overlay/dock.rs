@@ -9,7 +9,10 @@ use crate::snap::Rect;
 #[serde(rename_all = "camelCase")]
 enum Stage {
     Menu,
+    MenuLeft,
+    MenuBelow,
     Briefing,
+    BriefingRight,
     Battle,
     Result,
 }
@@ -42,9 +45,19 @@ impl Dock {
         let frame = w.min(1920.0 * s);
         let left = (w - frame) / 2.0;
         let (x, y) = match self.stage {
+            // Leave the top-center lobby controls, bottom-left social links and bottom-right SID clear.
             Stage::Menu => (
+                w - 40.0 * s - f64::from(width),
+                1024.0 * s - f64::from(height),
+            ),
+            Stage::MenuLeft => (224.0 * s, 1024.0 * s - f64::from(height)),
+            Stage::MenuBelow => (
                 (w - f64::from(width)) / 2.0,
-                32.0 * s - f64::from(tooltip_top),
+                152.0 * s - f64::from(tooltip_top),
+            ),
+            Stage::BriefingRight => (
+                w - left - 120.0 * s - f64::from(width),
+                16.0 * s - f64::from(tooltip_top),
             ),
             Stage::Briefing => (left + 120.0 * s, 16.0 * s - f64::from(tooltip_top)),
             // 窄屏或放大后超出原版计分栏右侧留白，移到菜单下方。
@@ -136,20 +149,53 @@ mod tests {
     }
 
     #[test]
-    fn menu_centers_in_the_header_and_keeps_its_own_offset() {
+    fn alternative_anchors_have_independent_drag_offsets() {
+        let mut docks = Docks::default();
+        let parse = |stage: &str| -> Dock {
+            serde_json::from_value(serde_json::json!({
+                "stage": stage, "viewport": HD
+            }))
+            .expect("valid placement")
+        };
+        let right = parse("briefingRight");
+        assert_eq!(
+            docks.bounds(right, 456, 200, (0, 0)),
+            at(1344, 16, 456, 200)
+        );
+        docks.drag(right, at(1300, 36, 456, 200));
+        assert_eq!(
+            docks.bounds(dock(Briefing), 456, 200, (0, 0)),
+            at(120, 16, 456, 200)
+        );
+        assert_eq!(
+            docks.bounds(right, 456, 200, (0, 0)),
+            at(1300, 36, 456, 200)
+        );
+        assert_eq!(
+            docks.bounds(parse("menuLeft"), 320, 40, (0, 0)),
+            at(224, 984, 320, 40)
+        );
+        assert_eq!(
+            docks.bounds(parse("menuBelow"), 320, 40, (0, 0)),
+            at(800, 152, 320, 40)
+        );
+    }
+
+    #[test]
+    fn menu_clears_lobby_header_and_keeps_its_own_offset() {
         let mut docks = Docks::default();
         assert_eq!(
             docks.bounds(dock(Menu), 320, 40, (0, 0)),
-            at(800, 32, 320, 40)
+            at(1560, 984, 320, 40)
         );
-        docks.drag(dock(Menu), at(820, 50, 320, 40));
+        docks.drag(dock(Menu), at(1580, 1002, 320, 40));
         let large = Dock {
             stage: Menu,
             viewport: at(-3840, 0, 3840, 2160),
         };
         assert_eq!(
             docks.bounds(large, 640, 80, (0, 0)),
-            at(-2200, 100, 640, 80)
+            at(-680, 2004, 640, 80)
         );
         assert_eq!(
             docks.bounds(dock(Battle), 296, 68, (0, 0)),

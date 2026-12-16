@@ -37,6 +37,10 @@ test('adaptive stages distinguish unassigned, countdown, running, result and dis
 
 test('adaptive docks use a centered game frame and avoid the scoreboard on narrow screens', () => {
   const place = (stage, width, height = 1080) => fixture.previewDock(stage, width, height, 300, 100);
+  assert.deepEqual(place('menu', 1920), { x:1580, y:924 });
+  assert.deepEqual(place('menuLeft', 1920), { x:224, y:924 });
+  assert.deepEqual(place('menuBelow', 1920), { x:810, y:152 });
+  assert.deepEqual(place('briefingRight', 1920), { x:1500, y:16 });
   assert.deepEqual(place('briefing', 2560), { x: 440, y: 16 });
   assert.deepEqual(place('battle', 1920), { x: 1320, y: 8 });
   assert.deepEqual(fixture.previewDock('battle', 1920, 1080, 385, 108), { x: 1519, y: 112 });

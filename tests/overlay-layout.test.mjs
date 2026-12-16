@@ -39,21 +39,34 @@ test('a transient viewport loss preserves the dock, but a game move or resize ta
   assert.equal(nextViewport(moved, {...moved, y:40}).y, 40);
 });
 
-test('roster and deployment can arrive in the same snapshot: show briefing for ten seconds or until combat', () => {
-  const auto = new OverlayAutomation();
-  const m = {...match,phase:'deployment',clock:{startAt:61_000}};
-  const prefs = {...settings,collapseBeforeBattleSecs:60};
-  auto.update({...match,rosterKnown:false},prefs,0);
-  const stage = (time, state=m) => {
-    auto.update(state,prefs,time,'battle');
-    return dockStage(state,prefs,false,false,auto.readingRoster);
-  };
-  assert.equal(stage(1000),'briefing');
-  assert.equal(stage(1001,{...m,rejoined:true}),'battle');
-  assert.equal(stage(10999),'briefing');
-  assert.equal(stage(11000),'battle');
-  assert.equal(stage(12000,{...m,matchId:3,phase:'inBattle'}),'battle');
-  assert.equal(stage(13000,{...m,matchId:4,clock:{startAt:12999}}),'battle');
+test('deployment changes anchors immediately; only the collapse threshold controls the list', () => {
+  const prefs = { ...settings, collapseBeforeBattleSecs:60 };
+  for (const mode of ['ranked', 'unknown', 'custom', 'pve']) {
+    const m = { ...match, mode, phase:'deployment', clock:{startAt:61_000} };
+    const auto = new OverlayAutomation();
+    auto.update({...match, rosterKnown:false},prefs,0,'briefing');
+    assert.equal(auto.update(m,prefs,1000,'battle'),false);
+    assert.equal(dockStage(m,prefs,false,false,true),'battle');
+    assert.equal(auto.update(m,prefs,11000,'battle'),null);
+    assert.equal(auto.update({...m,phase:'inBattle'},prefs,62000,'battle'),null);
+    const late = new OverlayAutomation();
+    assert.equal(late.update(m,prefs,0,'battle'),true);
+    assert.equal(late.update(m,prefs,1000,'battle'),false);
+    assert.equal(new OverlayAutomation().update(m,{...prefs,autoExpand:false},1000,'battle'),null);
+  }
+});
+
+test('loading side is a placement choice only, including ordinary live matches with unknown mode', () => {
+  const { dockPlacement } = loadTs('../src/shared/overlay-layout.ts');
+  const briefing = { stage:'briefing', viewport:{x:0,y:0,width:1920,height:1080} };
+  for (const mode of ['ranked','unknown','custom','pve']) {
+    assert.equal(dockPlacement(briefing, mode, settings).stage, ['custom','pve'].includes(mode) ? 'briefing' : 'briefingRight');
+    assert.equal(dockPlacement(briefing, mode, {...settings,briefingSide:'left'}).stage,'briefing');
+    assert.equal(dockPlacement(briefing, mode, {...settings,briefingSide:'right'}).stage,'briefingRight');
+    assert.equal(dockPlacement({...briefing,stage:'battle'},mode,settings).stage,'battle');
+  }
+  assert.equal(dockPlacement(null,'ranked',settings),null);
+  assert.equal(dockPlacement({...briefing,stage:'menu'},'unknown',{...settings,menuAnchor:'menuBelow'}).stage,'menuBelow');
 });
 
 test('only this match’s known report overrides live mode; editing a single-sided game adds no empty opponent', () => {
@@ -83,12 +96,12 @@ test('4K, 1080p and mixed DPI keep identical physical HUD proportions and scale 
   assert.ok(tiny.width*tiny.zoom*1.5 <= 640);
 });
 
-test('no clock: a custom deployment still folds after the reading period, even if ranked air predictions are enabled', () => {
+test('no clock: a custom deployment folds immediately, even if ranked air predictions are enabled', () => {
   const auto = new OverlayAutomation();
   const deployment = { ...match, phase:'deployment', mode:'custom', clock:null };
   const prefs = { ...settings, airPredictionEnabled:true };
-  assert.equal(auto.update(deployment,prefs,0,'battle'),true);
-  assert.equal(auto.update(deployment,prefs,10_000,'battle'),false);
+  assert.equal(auto.update(deployment,prefs,0,'battle'),false);
+  assert.equal(auto.update(deployment,prefs,10_000,'battle'),null);
   assert.equal(auto.update({ ...deployment, phase:'inBattle' },prefs,11_000,'battle'),null);
 });
 

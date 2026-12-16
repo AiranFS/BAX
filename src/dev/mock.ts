@@ -12,7 +12,7 @@ import type { TeamOverview } from "../shared/bindings/TeamOverview";
 import { combatAxes, playerAverages, preferenceAxes, preferredModels } from "../shared/player-analysis";
 import { displaySettingsKey } from "../shared/player-display";
 import { currentRelations, overlayItems, rosterGroups } from "../shared/roster";
-import type { OverlayDock } from "../shared/overlay-layout";
+import type { DockPlacement } from "../shared/overlay-layout";
 import {
   adaptiveMatch, previewStages, type PreviewStage, type PreviewMode,
   fixtureDetail, fixtureHistory, fixtureHits, fixtureMatches, fixtureReport, fixtureSnapshot,
@@ -287,7 +287,7 @@ function previewEnemy(lineup: RosterLineup, revision: number): EnemyAirStatus {
     nukes: fullSample ? pair(example.nukes) : null };
 }
 
-type PreviewFit = { width: number; height: number; tooltipTop: number | null; dock?: OverlayDock | null };
+type PreviewFit = { width: number; height: number; tooltipTop: number | null; dock?: DockPlacement | null };
 
 export function installMock(options: {
   locked?: boolean; collapsed?: boolean; playerPreview?: boolean;

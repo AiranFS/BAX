@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { compactLabel, tr } from "../i18n/vue";
 import { overlayTooltipKey } from "../shared/overlay-tooltip";
-import { boardCells, dockSize, dockStage, overlayMode, visibleRows } from "../shared/overlay-layout";
+import { boardCells, dockPlacement, dockSize, dockStage, overlayMode, visibleRows } from "../shared/overlay-layout";
 import { useOverlayDock } from "./useOverlayDock";
 import DockComparison from "./DockComparison.vue";
 import ReplayRoster from "./ReplayRoster.vue";
@@ -359,9 +359,9 @@ const floatingAlerts = computed(() => battle.value?.alerts ?? []);
 const BASE_COVER_WIDTH = 622;
 const cover = ref<HudCover>({ active: false, width: 0, height: 0 });
 const hudCover = computed(() => current.value?.phase !== "ended" && captureEnabled.value && cover.value.active && appearance.value.coverTopHud && battle.value != null);
-const readingRoster = ref(false);
-const stage = computed(() => dockStage(current.value, appearance.value, !snapshot.value || !!replay.value || !!snapshot.value.log.selectedFile, hudCover.value, readingRoster.value));
+const stage = computed(() => dockStage(current.value, appearance.value, !snapshot.value || !!replay.value || !!snapshot.value.log.selectedFile, hudCover.value));
 const { dock, dpr } = useOverlayDock(stage, () => { lastSize = ""; relayout(); });
+const dockTarget = computed(() => dockPlacement(dock.value, mode.value, appearance.value));
 const menu = computed(() => dock.value?.stage === "menu");
 const menuLog = computed(() => logStatus(snapshot.value?.log));
 const showClock = computed(() => !dock.value || (dock.value.stage === "battle" && expanded.value));
@@ -400,7 +400,7 @@ const clockText = computed(() => {
 watch(() => appearance.value.expanded, value => setExpanded(value));
 let replayId: number | null = null;
 let beforeReplay = false;
-watch([current, replay, appearance, now, dock], () => {
+watch([current, replay, appearance, now, stage], () => {
   if (replay.value) {
     if (replayId == null) beforeReplay = expanded.value;
     if (replayId !== replay.value.matchId && appearance.value.autoExpand) setExpanded(true, true);
@@ -411,8 +411,7 @@ watch([current, replay, appearance, now, dock], () => {
     replayId = null;
     setExpanded(appearance.value.autoExpand ? beforeReplay : appearance.value.expanded);
   }
-  const next = automation.update(current.value, appearance.value, now.value, dock.value?.stage);
-  readingRoster.value = automation.readingRoster;
+  const next = automation.update(current.value, appearance.value, now.value, stage.value);
   if (next != null) setExpanded(next, true);
 }, { immediate: true });
 
@@ -592,13 +591,14 @@ async function fitWindow() {
   const height = Math.ceil(rect.height + tipTop.value + tipBottom);
   const inset = tipOpen ? tipTop.value : null;
   // A stage, monitor or client move can change the anchor without changing content size.
-  const key = JSON.stringify([width, height, inset, dock.value, tipBottom, dpr.value]);
+  const target = dockTarget.value;
+  const key = JSON.stringify([width, height, inset, target, tipBottom, dpr.value]);
   if (key === lastSize || width === 0 || height === 0) return;
   lastSize = key;
   // 由外壳改大小：开启吸附边缘时要和位置一起算（贴着下边展开时保持贴边）
   fitting = true;
   try {
-    await commands.fitOverlay(width, height, inset, dock.value, tipBottom);
+    await commands.fitOverlay(width, height, inset, target, tipBottom);
     positioned.value = true;
   } catch {
     lastSize = "";
@@ -650,7 +650,7 @@ onUnmounted(() => {
 });
 watch(items, animateRosterChanges);
 watch([items, editing, expanded, lineupAvailable], () => reportHotspot(), { flush: "post" });
-watch([appearance, dock, dpr], relayout, { flush: "post" });
+watch([appearance, dockTarget, dpr], relayout, { flush: "post" });
 </script>
 
 <template>
@@ -668,7 +668,7 @@ watch([appearance, dock, dpr], relayout, { flush: "post" });
     @scroll.passive="reportHotspot"
     class="panel"
     :data-dock="dock?.stage"
-    :class="{ paired: cells, folded: !expanded, unlocked: !locked, 'hud-cover': hudCover, alerting: activeAlert, 'automatic-motion': automaticMotion, 'no-motion': !appearance.animations }"
+    :class="{ 'right-anchor': dockTarget?.stage === 'briefingRight', paired: cells, folded: !expanded, unlocked: !locked, 'hud-cover': hudCover, alerting: activeAlert, 'automatic-motion': automaticMotion, 'no-motion': !appearance.animations }"
     :data-tauri-drag-region="hudCover && !locked ? '' : undefined"
     :style="{
       '--bax-opacity': hudCover ? 1 : appearance.opacity,

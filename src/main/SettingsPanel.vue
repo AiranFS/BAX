@@ -112,9 +112,19 @@ async function changeExperiment(key: "showExperimentalFeatures" | "airPrediction
   }
 }
 const battle = useSetting(snapshot, "ui.battle");
+const menuAnchors = [
+  { value: "menu", label: "右下角" },
+  { value: "menuLeft", label: "左下角" },
+  { value: "menuBelow", label: "准备状态下方" },
+] as const;
+const briefingSides = [
+  { value: "auto", label: "自动" },
+  { value: "left", label: "左上角" },
+  { value: "right", label: "右上角" },
+] as const;
 const overlayStages = [
-  { key: "menuScale", label: "游戏主菜单", description: "顶部居中显示日志状态，可打开主窗口。" },
-  { key: "briefingScale", label: "加载名单", description: "左上双栏显示双方名单。名单与部署同时到达时保留 10 秒阅读时间。" },
+  { key: "menuScale", label: "游戏主菜单", description: "避开大厅顶部的返回按钮和准备状态。" },
+  { key: "briefingScale", label: "加载名单", description: "自动：排位和未知模式靠右，自定义和 PvE 靠左。" },
   { key: "battleScale", label: "部署与战斗", description: "游戏计分栏右侧显示对阵，展开查看名单、计时和提醒。" },
   { key: "resultScale", label: "赛后摘要", description: "右下角显示对局摘要，向上展开详情。" },
 ] as const;
@@ -449,6 +459,20 @@ async function exportDiag() {
             <div :id="`hint-${stage.key}`" class="hint">
               {{ stage.key === 'resultScale' && !appearance.showPostMatch ? tr("赛后展示已关闭，可在下方开启。") : tr(stage.description) }}
             </div>
+            <div v-if="stage.key === 'menuScale'" class="language-options anchor-options" role="radiogroup" :aria-label="tr('菜单位置')">
+              <label v-for="option in menuAnchors" :key="option.value">
+                <input type="radio" name="menu-anchor" :value="option.value" :checked="appearance.menuAnchor === option.value"
+                  @change="run(() => saveSetting(appearance, 'ui.overlay', { menuAnchor: option.value }))" />
+                {{ tr(option.label) }}
+              </label>
+            </div>
+            <div v-if="stage.key === 'briefingScale'" class="language-options anchor-options" role="radiogroup" :aria-label="tr('加载位置')">
+              <label v-for="option in briefingSides" :key="option.value">
+                <input type="radio" name="briefing-side" :value="option.value" :checked="appearance.briefingSide === option.value"
+                  @change="run(() => saveSetting(appearance, 'ui.overlay', { briefingSide: option.value }))" />
+                {{ tr(option.label) }}
+              </label>
+            </div>
           </div>
           <div class="stage-control">
             <input
@@ -519,7 +543,7 @@ async function exportDiag() {
             @change="run(() => saveSetting(appearance, 'ui.overlay', { [slider.key]: ($event.target as HTMLInputElement).valueAsNumber / 100 }))"
           />
           <span class="num">{{ Math.round(appearance[slider.key] * 100) }}%</span>
-          <span v-if="slider.key === 'fadePosition'" class="hint">{{ appearance.adaptiveLayout ? tr("加载名单向右渐隐，局内和赛后向左渐隐") : tr("从左边缘量起，起点右侧保持背景不透明度") }}</span>
+          <span v-if="slider.key === 'fadePosition'" class="hint">{{ appearance.adaptiveLayout ? tr("从靠近屏幕边缘的一侧向内渐隐") : tr("从左边缘量起，起点右侧保持背景不透明度") }}</span>
           <span v-if="!appearance.adaptiveLayout && slider.key === 'fadeEndOpacity'" class="hint">{{ tr("左边缘保留的背景不透明度比例") }}</span>
         </div>
       </template>
@@ -757,7 +781,8 @@ input[type="number"]:focus-visible { outline: 2px solid var(--bax-accent); outli
 }
 
 .stage-caption { flex: 1 1 20em; }
-.stage-caption label { font-weight: 600; }
+.stage-caption > label { font-weight: 600; }
+.anchor-options { margin-top: 6px; font-size: calc(12px * var(--bax-font-scale)); }
 .stage-control {
   flex: 0 1 16em;
   display: grid;
