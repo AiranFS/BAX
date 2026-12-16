@@ -1,11 +1,14 @@
-import { onScopeDispose, ref, type Ref } from "vue";
+import { ref, watch, type Ref } from "vue";
+import { snapshotFeed } from "./efficiency";
 
-/** 每隔一段时间更新的当前时间（UTC 毫秒），用于界面自己计时。 */
+/** 每隔一段时间更新的当前时间（UTC 毫秒）；轻量模式下主窗口恢复时立即校时。 */
 export function useNow(intervalMs = 500): Ref<number> {
   const now = ref(Date.now());
-  const timer = window.setInterval(() => {
+  watch(snapshotFeed.paused, (paused, _, onCleanup) => {
+    if (paused) return;
     now.value = Date.now();
-  }, intervalMs);
-  onScopeDispose(() => window.clearInterval(timer));
+    const timer = window.setInterval(() => { now.value = Date.now(); }, intervalMs);
+    onCleanup(() => window.clearInterval(timer));
+  }, { immediate: true, flush: "sync" });
   return now;
 }

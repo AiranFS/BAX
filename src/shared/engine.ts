@@ -5,6 +5,7 @@ import { getLocale } from "../i18n";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { shallowRef, type ShallowRef } from "vue";
+import { snapshotFeed } from "./efficiency";
 import type { ReplayLabelColors } from "../replay/theme";
 
 import type { ApiRequestCounts } from "./bindings/ApiRequestCounts";
@@ -71,7 +72,7 @@ export interface AppStatus {
   diagError: string | null;
 }
 
-const snapshot = shallowRef<Snapshot | null>(null);
+const { snapshot, accept: acceptSnapshot } = snapshotFeed;
 const appStatus = shallowRef<AppStatus | null>(null);
 export const archivedReplay = shallowRef<{ matchId: number } | null>(null);
 const replayFileDownloads = new Map<number, Promise<void>>();
@@ -90,14 +91,6 @@ function downloadReplayFile(id: number): Promise<void> {
     .finally(() => { replayFileDownloads.delete(id); });
   replayFileDownloads.set(id, download);
   return download;
-}
-
-function acceptSnapshot(next: Snapshot) {
-  // 事件与主动读取可能乱序到达，以修订号为准
-  const current = snapshot.value;
-  if (!current || next.revision >= current.revision) {
-    snapshot.value = next;
-  }
 }
 
 function subscribe(): Promise<void> {
