@@ -5,6 +5,14 @@ use crate::{
 };
 use bax_core::{MatchId, Phase, PlayerId, Team, Timestamp};
 use rusqlite::{Row, params};
+use std::collections::BTreeSet;
+
+#[derive(Clone, Copy, Debug)]
+pub struct StudyCursor {
+    seq: i64,
+    account: Option<PlayerId>,
+    personal_only: bool,
+}
 
 #[derive(Debug)]
 pub struct StudySnapshot {
@@ -12,6 +20,9 @@ pub struct StudySnapshot {
     pub accounts: Vec<(PlayerId, Option<String>)>,
     pub account: Option<PlayerId>,
     pub games: Vec<StudyGame>,
+    pub cursor: Option<StudyCursor>,
+    /// 完整快照为 None；增量先移除这些旧记录，再并入 games（可能已不再可见）。
+    pub changed: Option<BTreeSet<MatchId>>,
 }
 
 #[derive(Debug)]
@@ -176,23 +187,81 @@ impl Store {
         requested: Option<PlayerId>,
         personal: bool,
     ) -> Result<StudySnapshot> {
+        self.read_study(requested, personal || requested.is_some(), None)
+    }
+
+    /// 默认账号一次获取全部历史，供个人与历史共享。其他账号仍只读本人参赛对局。
+    pub fn study_refresh(
+        &self,
+        requested: Option<PlayerId>,
+        previous: Option<StudyCursor>,
+    ) -> Result<StudySnapshot> {
+        self.read_study(requested, false, previous)
+    }
+
+    fn read_study(
+        &self,
+        requested: Option<PlayerId>,
+        personal_only: bool,
+        previous: Option<StudyCursor>,
+    ) -> Result<StudySnapshot> {
         let _tx = self.conn.unchecked_transaction()?;
         let accounts = self.study_accounts()?;
-        let account = requested.or_else(|| accounts.first().map(|a| a.0));
-        let personal = personal || requested.is_some();
+        let default = accounts.first().map(|a| a.0);
+        let account = requested.or(default);
+        let personal = personal_only || account != default;
         let mut snapshot = StudySnapshot {
             account,
             accounts,
             games: Vec::new(),
+            cursor: None,
+            changed: None,
         };
         if personal && !snapshot.accounts.iter().any(|a| Some(a.0) == account) {
             return Ok(snapshot);
+        }
+        let (first, seq): (i64, i64) = self.conn.query_row(
+            "SELECT COALESCE(MIN(seq),1), COALESCE(MAX(seq),0) FROM study_changes",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        snapshot.cursor = Some(StudyCursor {
+            seq,
+            account,
+            personal_only: personal,
+        });
+        let mut since = None;
+        if let Some(old) = previous
+            && old.account == account
+            && old.personal_only == personal
+            && (first - 1..=seq).contains(&old.seq)
+        {
+            let mut changes = self
+                .conn
+                .prepare_cached("SELECT DISTINCT match_id FROM study_changes WHERE seq>?1")?;
+            snapshot.changed = changes
+                .query_map([old.seq], |row| {
+                    Ok(row
+                        .get::<_, Option<i64>>(0)?
+                        .map(|id| MatchId(id_from_db(id))))
+                })?
+                .collect::<rusqlite::Result<Option<_>>>()?;
+            if let Some(changed) = &snapshot.changed {
+                if changed.is_empty() {
+                    return Ok(snapshot);
+                }
+                since = Some(old.seq);
+            }
         }
         let mut select = self.conn.prepare_cached(include_str!("select-games.sql"))?;
         let mut roster = self
             .conn
             .prepare_cached(include_str!("select-members.sql"))?;
-        let mut rows = select.query(params![account.map(|id| id_to_db(id.get())), personal])?;
+        let mut rows = select.query(params![
+            account.map(|id| id_to_db(id.get())),
+            personal,
+            since
+        ])?;
         while let Some(row) = rows.next()? {
             let mut game = game(row)?;
             if (personal || !game.has_log)

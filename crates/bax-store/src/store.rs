@@ -187,6 +187,13 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     ALTER TABLE report_modes ADD COLUMN is_draw INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE report_player_units ADD COLUMN rating_before REAL;
     ALTER TABLE report_player_units ADD COLUMN rating_after REAL;",
+    // 第 19 版：只保留最近的变更信号，越过窗口的读者重新获取完整快照。
+    "CREATE TABLE study_changes (
+         seq INTEGER PRIMARY KEY,
+         match_id INTEGER
+     ) STRICT;
+     CREATE TRIGGER study_trim AFTER INSERT ON study_changes WHEN NEW.seq > 256
+     BEGIN DELETE FROM study_changes WHERE seq=NEW.seq-256; END;",
 ];
 
 /// 从接口取得的一份玩家资料，准备写入长期库。
@@ -345,6 +352,9 @@ impl Store {
             }
             if version == 18 {
                 crate::study::backfill(conn)?;
+            }
+            if version == 19 {
+                crate::study::install_tracking(conn)?;
             }
             Ok(())
         })?;

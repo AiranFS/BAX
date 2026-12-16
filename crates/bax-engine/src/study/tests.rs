@@ -308,6 +308,218 @@ fn study_frequent_players_are_not_accounts_and_other_connection_commits_refresh(
 }
 
 #[test]
+fn study_reuses_rosters_across_ui_writes_journal_edits_and_scope_switches() -> bax_store::Result<()>
+{
+    let temp = tempfile::tempdir().expect("temp");
+    let path = temp.path().join("edits.db");
+    let mut writer = Store::open(&path)?;
+    writer.set_setting("self.playerId", &PlayerId(31))?;
+    local(&mut writer, 1, Some(31), Team::Bravo)?;
+    remote(&mut writer, 1, Some(t(1)), Some(Team::Bravo))?;
+    remote(&mut writer, 2, Some(t(2)), Some(Team::Alpha))?;
+    local(&mut writer, 3, Some(91), Team::Alpha)?;
+    writer.save_match_journal(
+        MatchId(3),
+        MatchJournal {
+            tags: vec!["另一账号".into()],
+            ..Default::default()
+        },
+    )?;
+    let mut reader = StudyReader::open(&path)?;
+    let history = StudyFilter::default();
+    let initial = reader.load(&history)?;
+    assert_eq!(initial.page(&history, 100, 0, never).total, 3);
+    // 保留首份快照，检查未变更名单的实际分配是否复用；避免用毫秒阈值判断性能。
+    let roster = |index: &StudyIndex| {
+        let old = index
+            .records
+            .iter()
+            .find(|g| g.row.match_id == MatchId(1))
+            .expect("保留的比赛");
+        assert_eq!(old.members.len(), 3);
+        old.members.as_ptr()
+    };
+    writer.set_setting("ui.fontScale", &130)?;
+    let after_ui = reader.load(&history)?;
+    assert_eq!(roster(&after_ui), roster(&initial), "修改字号不应重建名单");
+    let career = StudyFilter::default().career();
+    let mine = reader.load(&career)?;
+    assert_eq!(
+        roster(&mine),
+        roster(&initial),
+        "同一账号切换范围应复用名单"
+    );
+    let summary = mine.summary(&career, never);
+    assert_eq!(summary.totals.total, 2);
+    assert!(summary.facets.tags.is_empty());
+    let saved = writer.save_match_journal(
+        MatchId(2),
+        MatchJournal {
+            favorite: true,
+            tags: vec!["回看".into()],
+            note: "中局".into(),
+            bookmarks: vec![bax_store::study::MatchBookmark {
+                at_seconds: 123,
+                note: "复盘".into(),
+            }],
+            ..Default::default()
+        },
+    )?;
+    let filter = StudyFilter {
+        favorite: Some(true),
+        tag: Some("回看".into()),
+        note: Some("中局".into()),
+        ..summary.filter
+    };
+    let edited = reader.load(&filter)?;
+    assert_eq!(roster(&edited), roster(&initial), "改笔记不应重建其他比赛");
+    let page = edited.page(&filter, 100, 0, never);
+    assert_eq!(page.total, 1);
+    assert_eq!(page.rows[0].match_id, MatchId(2));
+    assert_eq!(page.rows[0].journal, saved);
+    assert_eq!(page.facets.tags, ["回看"]);
+    assert_eq!(edited.summary(&filter, never).totals.losses, 1);
+    assert!(
+        mine.export(&filter, never).is_empty(),
+        "旧读者应保留自己的快照"
+    );
+    let back = reader.load(&history)?;
+    assert_eq!(roster(&back), roster(&initial));
+    assert_eq!(
+        back.page(&history, 100, 0, never).facets.tags,
+        ["另一账号", "回看"]
+    );
+    writer.save_match_journal(
+        MatchId(2),
+        MatchJournal {
+            revision: saved.revision,
+            ..Default::default()
+        },
+    )?;
+    let cleared = reader.load(&filter)?;
+    assert!(cleared.export(&filter, never).is_empty());
+    assert!(cleared.summary(&filter, never).facets.tags.is_empty());
+    Ok(())
+}
+
+#[test]
+fn study_refreshes_names_matches_queue_roster_reports_and_account_across_connections()
+-> bax_store::Result<()> {
+    let temp = tempfile::tempdir().expect("temp");
+    let path = temp.path().join("changes.db");
+    let mut db = Store::open(&path)?;
+    let mut reader = StudyReader::open(&path)?;
+    db.set_setting("self.playerId", &PlayerId(31))?;
+    remote(&mut db, 1, Some(t(1)), Some(Team::Bravo))?;
+    let mine = StudyFilter {
+        personal: true,
+        ..Default::default()
+    };
+    let named = StudyFilter {
+        query: Some("renamed".into()),
+        ..mine.clone()
+    };
+    assert!(reader.load(&named)?.export(&named, never).is_empty());
+    db.save_profile(
+        &bax_store::ProfileUpdate {
+            id: PlayerId(42),
+            name: Some("Renamed".into()),
+            steam_id: None,
+            level: None,
+            rating: None,
+            rank: None,
+            rating_games: None,
+            raw_json: "{}".into(),
+        },
+        t(1),
+    )?;
+    let base = reader.load(&named)?;
+    assert_eq!(base.export(&named, never).len(), 1);
+    local(&mut db, 2, Some(31), Team::Bravo)?;
+    let inserted = reader.load(&mine)?;
+    let rows = inserted.export(&mine, never);
+    assert_eq!(rows.len(), 2);
+    assert_eq!((rows[0].match_id, rows[0].won), (MatchId(2), None));
+    assert_eq!(
+        inserted.records[1].members.as_ptr(),
+        base.records[0].members.as_ptr(),
+        "新增日志应复用既有战报"
+    );
+    db.request_report(MatchId(2), t(2))?;
+    let pending = StudyFilter {
+        report: Some(StudyReport::Pending),
+        ..mine.clone()
+    };
+    assert_eq!(
+        reader.load(&pending)?.export(&pending, never)[0].match_id,
+        MatchId(2)
+    );
+    remote(&mut db, 2, Some(t(0)), Some(Team::Alpha))?;
+    let archived = reader.load(&mine)?;
+    assert!(archived.export(&pending, never).is_empty());
+    let rows = archived.export(&mine, never);
+    assert_eq!((rows[1].match_id, rows[1].won), (MatchId(2), Some(false)));
+    assert_eq!(rows[1].players, 3);
+    assert_eq!(rows[1].specs, [8, 12]);
+    local(&mut db, 2, None, Team::Spectators)?;
+    let observed = reader.load(&mine)?;
+    assert_eq!(observed.export(&mine, never).len(), 1);
+    db.save_report(
+        MatchId(1),
+        r#"{"matchInfo":{"Data":{"91":{"TeamId":1}}}}"#,
+        Default::default(),
+        t(3),
+    )?;
+    assert!(reader.load(&mine)?.export(&mine, never).is_empty());
+    db.set_setting("self.playerId", &PlayerId(91))?;
+    let switched = reader.load(&mine)?.page(&mine, 100, 0, never);
+    assert_eq!(switched.filter.account_id, Some(PlayerId(91)));
+    assert_eq!(switched.total, 1);
+    assert_eq!(switched.rows[0].self_id, Some(PlayerId(91)));
+    let explicit = StudyFilter {
+        account_id: Some(PlayerId(91)),
+        ..mine.clone()
+    };
+    db.remove_setting("self.playerId")?;
+    assert!(reader.load(&explicit)?.export(&explicit, never).is_empty());
+    assert!(reader.load(&mine)?.export(&mine, never).is_empty());
+    Ok(())
+}
+
+#[test]
+fn study_refresh_after_many_edits_and_reopening_a_writer_keeps_the_first_change()
+-> bax_store::Result<()> {
+    let temp = tempfile::tempdir().expect("temp");
+    let path = temp.path().join("many.db");
+    let mut db = Store::open(&path)?;
+    local(&mut db, 1, Some(31), Team::Bravo)?;
+    let f = StudyFilter {
+        favorite: Some(true),
+        ..Default::default()
+    };
+    let mut reader = StudyReader::open(&path)?;
+    assert!(reader.load(&f)?.export(&f, never).is_empty());
+    db.save_match_journal(
+        MatchId(1),
+        MatchJournal {
+            favorite: true,
+            ..Default::default()
+        },
+    )?;
+    drop(db);
+    let mut writer = Store::open(&path)?;
+    for id in 2..=600 {
+        writer.request_report(MatchId(id), t(1))?;
+    }
+    assert_eq!(reader.load(&f)?.export(&f, never)[0].match_id, MatchId(1));
+    assert_eq!(
+        StudyReader::open(&path)?.load(&f)?.export(&f, never).len(),
+        1
+    );
+    Ok(())
+}
+
+#[test]
 fn study_separates_draw_unknown_and_zero_with_coverage_and_streaks() -> bax_store::Result<()> {
     let mut db = Store::open_in_memory()?;
     local(&mut db, 1, Some(31), Team::Bravo)?;
@@ -506,6 +718,16 @@ fn study_null_team_uses_the_log_but_omitted_team_is_alpha() -> bax_store::Result
 #[test]
 #[ignore = "使用临时库构造 50,000 场战报并测量热读 P95"]
 fn study_benchmark() -> bax_store::Result<()> {
+    benchmark(&[100, 1000, 10_000, 50_000], false)
+}
+
+#[test]
+#[ignore = "使用临时万场库测量跨连接反复编辑后的首屏与档案读取"]
+fn study_benchmark_edits() -> bax_store::Result<()> {
+    benchmark(&[10_000], true)
+}
+
+fn benchmark(sizes: &[u32], edits: bool) -> bax_store::Result<()> {
     use std::time::Instant;
     fn p95(n: usize, mut run: impl FnMut()) -> f64 {
         let mut samples = Vec::new();
@@ -528,7 +750,8 @@ fn study_benchmark() -> bax_store::Result<()> {
     }
     let raw = serde_json::json!({"matchInfo":{"Data":data}}).to_string();
     let mut done = 0;
-    for n in [100u32, 1000, 10_000, 50_000] {
+    for &n in sizes {
+        let build = Instant::now();
         for id in done + 1..=n {
             local(&mut db, id.into(), Some(31), Team::Bravo)?;
             db.save_report(
@@ -544,6 +767,7 @@ fn study_benchmark() -> bax_store::Result<()> {
             )?;
         }
         done = n;
+        eprintln!("study {n}: fill {:.2} s", build.elapsed().as_secs_f64());
         let f = StudyFilter::default();
         let mut cache = StudyCache::default();
         let start = Instant::now();
@@ -565,6 +789,56 @@ fn study_benchmark() -> bax_store::Result<()> {
         let ratings = p95(20, || {
             std::hint::black_box(read());
         });
+        if edits {
+            let mut scale = 100;
+            let ui = p95(20, || {
+                scale += 1;
+                db.set_setting("ui.fontScale", &scale).expect("write");
+                let page = cache
+                    .load(&reader, &f)
+                    .expect("index")
+                    .page(&f, 100, 0, never);
+                assert_eq!(page.total, n);
+            });
+            let mut journal = MatchJournal::default();
+            let edit = p95(20, || {
+                journal.favorite = !journal.favorite;
+                journal.tags = vec!["回看".into()];
+                journal = db
+                    .save_match_journal(MatchId(1), journal.clone())
+                    .expect("edit");
+                let filter = StudyFilter {
+                    favorite: Some(true),
+                    tag: Some("回看".into()),
+                    ..Default::default()
+                };
+                let page = cache
+                    .load(&reader, &filter)
+                    .expect("index")
+                    .page(&filter, 100, 0, never);
+                assert_eq!(page.total, u32::from(journal.favorite));
+            });
+            let mut personal = false;
+            let switch = p95(20, || {
+                personal = !personal;
+                let filter = if personal { &career } else { &f };
+                let page = cache
+                    .load(&reader, filter)
+                    .expect("index")
+                    .page(filter, 100, 0, never);
+                assert_eq!(page.total, n);
+            });
+            let profile = p95(20, || {
+                assert_eq!(read().len(), n as usize);
+                assert_eq!(
+                    reader.co_players(PlayerId(31)).expect("co-players").len(),
+                    10
+                );
+            });
+            eprintln!(
+                "study {n}: P95 ui+page {ui:.2}, journal+filter {edit:.2}, switch {switch:.2}, match_ratings+co_players {profile:.2} ms"
+            );
+        }
         let mut summary = || {
             let result = cache
                 .load(&reader, &career)

@@ -1,5 +1,5 @@
-//! 个人战绩与历史使用同一个不可变索引。切换账号或任一连接提交后重建。
-//! 只保留最近一次范围；本地录像始终按需核实，状态不进缓存。
+//! 只缓存最近一个账号；个人与全部历史共享不可变记录，按提交的比赛 ID 刷新。
+//! 仍在执行的查询保留自己的快照；本地录像始终按需核实，状态不进缓存。
 mod aggregate;
 mod model;
 mod query;
@@ -13,7 +13,7 @@ use bax_core::{
 };
 use bax_store::{
     MatchMode, Relation, ReportState, Store,
-    study::{QueueMode, StudyGame, StudyMember},
+    study::{QueueMode, StudyCursor, StudyGame, StudyMember},
 };
 use chrono::{Local, TimeZone};
 pub use model::*;
@@ -129,11 +129,35 @@ impl Record {
 
 #[derive(Debug)]
 pub(crate) struct StudyIndex {
-    revision: (i64, u64),
     personal: bool,
     account: Option<PlayerId>,
     facets: StudyFacets,
-    records: Vec<Record>,
+    records: Vec<Arc<Record>>,
+}
+
+impl StudyIndex {
+    fn new(
+        personal: bool,
+        account: Option<PlayerId>,
+        accounts: Vec<StudyAccount>,
+        records: Vec<Arc<Record>>,
+    ) -> Self {
+        let rows = records.iter().map(|game| &game.row);
+        let facets = StudyFacets {
+            accounts,
+            maps: distinct(rows.clone().filter_map(|r| r.map.as_ref())),
+            versions: distinct(rows.clone().filter_map(|r| r.version.as_ref())),
+            tags: distinct(rows.clone().flat_map(|r| &r.journal.tags)),
+            specs: distinct(rows.clone().map(|r| &r.specs).filter(|s| !s.is_empty())),
+            factions: distinct(rows.filter_map(|r| r.faction.as_ref())),
+        };
+        Self {
+            personal,
+            account,
+            facets,
+            records,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -154,48 +178,84 @@ impl StudyReader {
     }
 }
 
+#[derive(Debug)]
+struct StudyViews {
+    revision: (i64, u64),
+    cursor: Option<StudyCursor>,
+    history: Arc<StudyIndex>,
+    personal: Arc<StudyIndex>,
+}
+
+impl StudyViews {
+    fn get(&self, f: &StudyFilter) -> Arc<StudyIndex> {
+        Arc::clone(if f.personal || f.account_id.is_some() {
+            &self.personal
+        } else {
+            &self.history
+        })
+    }
+}
+
 #[derive(Default, Debug)]
-struct StudyCache(Option<Arc<StudyIndex>>);
+struct StudyCache(Option<StudyViews>);
 impl StudyCache {
     fn load(&mut self, db: &Store, f: &StudyFilter) -> bax_store::Result<Arc<StudyIndex>> {
         let revision = db.study_revision()?;
-        let personal = f.personal || f.account_id.is_some();
-        if let Some(index) = &self.0
-            && index.revision == revision
-            && index.personal == personal
-            && index.account
+        if let Some(old) = &self.0
+            && old.revision == revision
+            && old.history.account
                 == f.account_id
-                    .or_else(|| index.facets.accounts.first().map(|a| a.id))
+                    .or_else(|| old.history.facets.accounts.first().map(|a| a.id))
         {
-            return Ok(Arc::clone(index));
+            return Ok(old.get(f));
         }
-        let snapshot = db.study_snapshot(f.account_id, personal)?;
-        let records = snapshot
-            .games
+        let snapshot = db.study_refresh(f.account_id, self.0.as_ref().and_then(|c| c.cursor))?;
+        let accounts: Vec<_> = snapshot
+            .accounts
             .into_iter()
-            .map(Record::from_game)
-            .collect::<bax_store::Result<Vec<_>>>()?;
-        let rows = records.iter().map(|game| &game.row);
-        let facets = StudyFacets {
-            accounts: snapshot
-                .accounts
-                .into_iter()
-                .map(|(id, name)| StudyAccount { id, name })
-                .collect(),
-            maps: distinct(rows.clone().filter_map(|r| r.map.as_ref())),
-            versions: distinct(rows.clone().filter_map(|r| r.version.as_ref())),
-            tags: distinct(rows.clone().flat_map(|r| &r.journal.tags)),
-            specs: distinct(rows.clone().map(|r| &r.specs).filter(|s| !s.is_empty())),
-            factions: distinct(rows.filter_map(|r| r.faction.as_ref())),
-        };
-        let index = Arc::new(StudyIndex {
+            .map(|(id, name)| StudyAccount { id, name })
+            .collect();
+        let mut records = Vec::new();
+        if let (Some(old), Some(changed)) = (&mut self.0, &snapshot.changed) {
+            if changed.is_empty() && old.history.facets.accounts == accounts {
+                old.revision = revision;
+                return Ok(old.get(f));
+            }
+            records.extend(
+                old.history
+                    .records
+                    .iter()
+                    .filter(|game| !changed.contains(&game.row.match_id))
+                    .cloned(),
+            );
+        }
+        for game in snapshot.games {
+            records.push(Arc::new(Record::from_game(game)?));
+        }
+        if snapshot.changed.is_some() {
+            // 与 SQLite 的 played DESC, id DESC 保持同序（未知时间最后）。
+            records.sort_unstable_by_key(|game| {
+                std::cmp::Reverse((game.row.at, game.row.match_id.get() as i64))
+            });
+        }
+        let account = snapshot.account;
+        let mine = records
+            .iter()
+            .filter(|game| {
+                account.is_some()
+                    && game.row.self_id == account
+                    && game.row.self_team.is_some_and(bax_core::Team::is_playing)
+            })
+            .cloned()
+            .collect();
+        let views = StudyViews {
             revision,
-            personal,
-            account: snapshot.account,
-            facets,
-            records,
-        });
-        self.0 = Some(Arc::clone(&index));
+            cursor: snapshot.cursor,
+            history: Arc::new(StudyIndex::new(false, account, accounts.clone(), records)),
+            personal: Arc::new(StudyIndex::new(true, account, accounts, mine)),
+        };
+        let index = views.get(f);
+        self.0 = Some(views);
         Ok(index)
     }
 }

@@ -3,7 +3,7 @@ mod projection;
 use crate::Store;
 use crate::{Result, StoreError, store::id_to_db};
 use bax_core::MatchId;
-pub use projection::{StudyGame, StudyMember, StudySnapshot, merged_team};
+pub use projection::{StudyCursor, StudyGame, StudyMember, StudySnapshot, merged_team};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -62,6 +62,49 @@ pub(crate) fn backfill(conn: &Connection) -> Result<()> {
                 .map_err(|e| StoreError::Corrupt(e.to_string()))?,
         )?;
     }
+    Ok(())
+}
+
+/// v19：与业务表同一事务提交；NULL 表示改名等影响多场的变更。
+/// 账号名称回退和 self.playerId 由读者在 data_version 变化时重新核实。
+pub(crate) fn install_tracking(conn: &Connection) -> Result<()> {
+    for table in [
+        "matches",
+        "match_players",
+        "match_reports",
+        "report_modes",
+        "report_player_units",
+        "report_queue",
+        "match_journals",
+    ] {
+        let id = if table == "matches" { "id" } else { "match_id" };
+        // 单位价格缓存批量回填只改 model_values，不参与战绩投影。
+        let columns = if table == "report_player_units" {
+            "OF match_id,player_id,start_time,unit_ids,team_id,rating_delta,report_name,
+             kills,losses,objectives,supplied_allies,spawned_score,destruction_score,
+             loss_score,rating_before,rating_after"
+        } else {
+            ""
+        };
+        conn.execute_batch(&format!(
+            "CREATE TRIGGER study_{table}_insert AFTER INSERT ON {table}
+             BEGIN INSERT INTO study_changes(match_id) VALUES (NEW.{id}); END;
+             CREATE TRIGGER study_{table}_delete AFTER DELETE ON {table}
+             BEGIN INSERT INTO study_changes(match_id) VALUES (OLD.{id}); END;
+             CREATE TRIGGER study_{table}_update AFTER UPDATE {columns} ON {table}
+             BEGIN INSERT INTO study_changes(match_id)
+                 VALUES (CASE WHEN OLD.{id}=NEW.{id} THEN NEW.{id} END); END;"
+        ))?;
+    }
+    conn.execute_batch(
+        "CREATE TRIGGER study_players_insert AFTER INSERT ON players WHEN NEW.name IS NOT NULL
+         BEGIN INSERT INTO study_changes(match_id) VALUES (NULL); END;
+         CREATE TRIGGER study_players_delete AFTER DELETE ON players WHEN OLD.name IS NOT NULL
+         BEGIN INSERT INTO study_changes(match_id) VALUES (NULL); END;
+         CREATE TRIGGER study_players_update AFTER UPDATE ON players
+         WHEN NEW.name IS NOT OLD.name OR NEW.id<>OLD.id
+         BEGIN INSERT INTO study_changes(match_id) VALUES (NULL); END;",
+    )?;
     Ok(())
 }
 
@@ -138,6 +181,78 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(db.study_snapshot(None, false)?.games.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn study_v18_upgrade_tracks_committed_changes_in_a_bounded_window() -> crate::Result<()> {
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().join("tracking.db");
+        {
+            let old = db::open(Some(&path), &MIGRATIONS[..18], false)?;
+            old.execute("INSERT INTO matches(id,discovered_at,phase,self_id,self_team) VALUES(7,1,'ended',31,'alpha')", [])?;
+        }
+        let mut writer = Store::open(&path)?;
+        let reader = Store::open_read_only(&path)?;
+        assert!(db::backup_path(&path, 18).is_file());
+        let count = || {
+            reader
+                .conn
+                .query_row("SELECT COUNT(*) FROM study_changes", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+        };
+        writer.set_setting("ui.zoom", &130)?;
+        {
+            let tx = writer.conn.transaction()?;
+            tx.execute("UPDATE matches SET map='新地图' WHERE id=7", [])?;
+            tx.rollback()?;
+        }
+        assert_eq!(count()?, 0);
+        for id in 8..=607 {
+            writer.request_report(MatchId(id), Timestamp::from_secs(1))?;
+        }
+        assert!((1..=256).contains(&count()?));
+        assert_eq!(reader.study_snapshot(None, true)?.games[0].id, MatchId(7));
+        Ok(())
+    }
+
+    #[test]
+    fn study_single_edit_avoids_full_table_scans_and_ignores_unit_price_updates()
+    -> crate::Result<()> {
+        let mut db = Store::open_in_memory()?;
+        db.conn.execute_batch(
+            "WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM ids WHERE n<100)
+             INSERT INTO matches(id, discovered_at, phase, self_id) SELECT n,n,'ended',31 FROM ids;
+             INSERT INTO match_reports(match_id,raw,fetched_at) SELECT id,'{}',1 FROM matches;
+             INSERT INTO report_modes(match_id,raw_mode) SELECT id,'ranked' FROM matches;
+             INSERT INTO report_player_units(match_id,player_id,unit_ids,team_id)
+             SELECT id,31,'[]',1 FROM matches;",
+        )?;
+        let seq = |s: &Store| {
+            s.conn
+                .query_row("SELECT MAX(seq) FROM study_changes", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+        };
+        let before = seq(&db)?;
+        db.save_match_journal(
+            MatchId(7),
+            MatchJournal {
+                favorite: true,
+                ..Default::default()
+            },
+        )?;
+        let mut stmt = db.conn.prepare(include_str!("study/select-games.sql"))?;
+        let ids = stmt
+            .query_map(params![31, false, before], |row| row.get::<_, i64>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        assert_eq!(ids, [7]);
+        assert_eq!(stmt.get_status(rusqlite::StatementStatus::FullscanStep), 0);
+        let after = seq(&db)?;
+        db.conn
+            .execute("UPDATE report_player_units SET model_values='{}'", [])?;
+        assert_eq!(seq(&db)?, after);
         Ok(())
     }
 
