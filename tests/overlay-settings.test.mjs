@@ -5,11 +5,12 @@ import { loadTs } from './load-ts.mjs';
 const { shallowRef } = loadTs('vue');
 const { useSetting } = loadTs('../src/shared/settings.ts');
 
-test('legacy sidebar preferences survive the switch to adaptive layout without scaling the three stages', () => {
+test('legacy sidebar preferences survive the switch to adaptive layout without scaling the game stages', () => {
   const sidebar = { width: 480, scale: 1.45, snapEdges: false, autoExpand: false, showPostMatch: false };
   const snapshot = shallowRef({ ui: { 'ui.overlay': sidebar } });
   const overlay = useSetting(snapshot, 'ui.overlay');
   assert.equal(overlay.value.adaptiveLayout, true);
+  assert.equal(overlay.value.menuScale, 1);
   assert.deepEqual([overlay.value.briefingScale, overlay.value.battleScale, overlay.value.resultScale], [1, 1, 1]);
   for (const [key, value] of Object.entries(sidebar)) assert.equal(overlay.value[key], value);
 });

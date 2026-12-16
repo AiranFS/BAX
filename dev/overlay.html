@@ -60,6 +60,7 @@
       <select id="mode" aria-label="对局模式" hidden>
         <option value="ranked">排位</option><option value="custom">自定义</option><option value="pve">单边 PvE</option>
       </select>
+      <button data-stage="menu" hidden>主菜单</button>
       <button data-stage="waitingRoom">模拟选图选卡</button>
       <button data-stage="loading">模拟加载</button>
       <button data-stage="deployment">模拟部署</button>
@@ -181,6 +182,7 @@
         if (params.has("adaptive")) {
           const mode = document.querySelector("#mode");
           mode.hidden = false;
+          document.querySelector('[data-stage="menu"]').hidden = false;
           mode.value = params.get("adaptive");
           mode.onchange = () => {
             params.set("adaptive", mode.value);

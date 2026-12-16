@@ -4,13 +4,15 @@ import type { MatchView } from "./bindings/MatchView";
 import type { OverlayItem, RosterGroup } from "./roster";
 import type { OverlayAppearance } from "./settings";
 
-export type DockStage = "briefing" | "battle" | "result";
+export type DockStage = "menu" | "briefing" | "battle" | "result";
 /** Physical screen pixels, including negative monitor origins. */
 export interface GameViewport { x: number; y: number; width: number; height: number }
 export interface OverlayDock { stage: DockStage; viewport: GameViewport }
 
 export function dockStage(match: MatchView | null, prefs: OverlayAppearance, offline = false, cover = false, readingRoster = false): DockStage | null {
-  if (!prefs.adaptiveLayout || offline || cover || match?.connection !== "connected") return null;
+  if (!prefs.adaptiveLayout || offline || cover) return null;
+  if (!match || match.connection === "disconnected") return "menu";
+  if (match.connection !== "connected") return null;
   switch (match.phase) {
     case "loading": return "briefing";
     // In game 1.3 the roster and deployment events can be just 14 ms apart.
@@ -23,7 +25,7 @@ export function dockStage(match: MatchView | null, prefs: OverlayAppearance, off
 
 /** The game sizes HUD elements by client height. CSS pixels already include monitor DPI. */
 export function dockSize({ stage, viewport }: OverlayDock, paired: boolean, dpr: number, prefs: OverlayAppearance) {
-  const width = stage === "briefing" ? (paired ? 456 : 340) : stage === "battle" ? 296 : 360;
+  const width = stage === "menu" ? 320 : stage === "briefing" ? (paired ? 456 : 340) : stage === "battle" ? 296 : 360;
   const scale = prefs[`${stage}Scale`];
   const zoom = Math.min(viewport.width / width, viewport.height / 1080 * scale) / dpr;
   return { width, zoom, maxHeight: Math.floor(viewport.height / dpr / zoom) };

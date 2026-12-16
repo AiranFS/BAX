@@ -19,6 +19,7 @@ export interface OverlayAppearance {
   fadeEndOpacity: number;
   /** 按比赛阶段跟随游戏窗口，各阶段在自适应尺寸上独立缩放 0.8～1.3。 */
   adaptiveLayout: boolean;
+  menuScale: number;
   briefingScale: number;
   battleScale: number;
   resultScale: number;
@@ -86,7 +87,7 @@ export const defaults: Settings = {
   "ui.sortie": { height: 600, playersHeight: 400 },
   "ui.overlay": {
     opacity: 1, fadePosition: 0.5, fadeEndOpacity: 0.2, scale: 1, width: 340,
-    adaptiveLayout: true, briefingScale: 1, battleScale: 1, resultScale: 1,
+    adaptiveLayout: true, menuScale: 1, briefingScale: 1, battleScale: 1, resultScale: 1,
     expanded: true, showExperimentalFeatures: false, airPredictionEnabled: false, airMinimized: false,
     coverTopHud: true, showPostMatch: true, autoExpand: true, collapseBeforeBattleSecs: 60, animations: true, snapEdges: true,
   },
@@ -117,6 +118,7 @@ export function useSetting<K extends Key>(
           ...base, ...saved,
           showExperimentalFeatures: experiments,
           airPredictionEnabled: experiments && saved.airPredictionEnabled === true,
+          menuScale: stageScale(saved.menuScale),
           briefingScale: stageScale(saved.briefingScale),
           battleScale: stageScale(saved.battleScale),
           resultScale: stageScale(saved.resultScale),

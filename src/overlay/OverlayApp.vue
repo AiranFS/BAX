@@ -360,8 +360,11 @@ const BASE_COVER_WIDTH = 622;
 const cover = ref<HudCover>({ active: false, width: 0, height: 0 });
 const hudCover = computed(() => current.value?.phase !== "ended" && captureEnabled.value && cover.value.active && appearance.value.coverTopHud && battle.value != null);
 const readingRoster = ref(false);
-const stage = computed(() => dockStage(current.value, appearance.value, !!snapshot.value?.log.selectedFile, hudCover.value, readingRoster.value));
+const stage = computed(() => dockStage(current.value, appearance.value, !snapshot.value || !!replay.value || !!snapshot.value.log.selectedFile, hudCover.value, readingRoster.value));
 const { dock, dpr } = useOverlayDock(stage, () => { lastSize = ""; relayout(); });
+const menu = computed(() => dock.value?.stage === "menu");
+const menuLog = computed(() => logStatus(snapshot.value?.log));
+const enabledAlerts = computed(() => snapshot.value?.reminders.filter(r => r.enabled) ?? []);
 const cells = computed(() => dock.value?.stage === "briefing" && current.value?.rosterKnown ? boardCells(items.value) : null);
 const layout = computed(() => dock.value ? dockSize(dock.value, !!cells.value, dpr.value, appearance.value) : null);
 const countryText = (tone: RosterGroup["tone"]) => {
@@ -510,6 +513,7 @@ function reportHotspot() {
     pushEl(panel.value?.querySelector(".cover-expand"));
   }
   if (dock.value) pushEl(panel.value?.querySelector(".dock-expand"));
+  if (menu.value) pushEl(panel.value?.querySelector(".menu-main"));
   const key = JSON.stringify([hotspot, extra]);
   if (key === lastHotspot) return;
   lastHotspot = key;
@@ -701,13 +705,29 @@ watch([appearance, dock, dpr], relayout, { flush: "post" });
     </div>
 
     <header v-if="!hudCover" :data-tauri-drag-region="locked ? undefined : ''">
+      <template v-if="menu">
+        <strong class="menu-brand" :data-tauri-drag-region="locked ? undefined : ''">BAX</strong>
+        <span class="menu-status" role="status" :class="{ warn: menuLog.needsDirectory, ready: snapshot?.log.ready }"
+          :title="emptyText" :data-tauri-drag-region="locked ? undefined : ''">
+          {{ menuLog.needsDirectory ? tr("请检查日志目录") : emptyText }}
+        </span>
+        <span class="menu-alerts" :title="enabledAlerts.map(r => r.label).join(' · ')" :data-tauri-drag-region="locked ? undefined : ''">
+          {{ tr("提醒") }} <b>{{ enabledAlerts.length }}</b>
+        </span>
+      </template>
+      <template v-else>
       <span class="phase" :class="[current?.phase, outcome && 'verdict', outcome?.tone]" :data-tauri-drag-region="locked ? undefined : ''">
         {{ phaseText }}
       </span>
       <span v-if="dock && !postMatch" class="context" :title="matchContext" :data-tauri-drag-region="locked ? undefined : ''">{{ shortContext }}</span>
       <span v-if="dock?.stage !== 'battle'" class="map" :title="displayMap ? mapLabel(displayMap) : undefined" :data-tauri-drag-region="locked ? undefined : ''">{{ displayMap ? mapLabel(displayMap) : "" }}</span>
       <span v-if="current?.phase !== 'ended'" class="timer num" :class="{ countdown: countingDown, 'replay-id': !!replay }">{{ clockText }}</span>
+      </template>
       <span class="tools">
+        <button v-if="menu" class="menu-main" :title="tr('打开主窗口')" @click="run(commands.openMainWindow)">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1" /><path d="M2 6h12M6 6v7"/></svg>
+        </button>
+        <template v-else>
         <button v-if="dock && expanded && canEditTeam" data-lineup-action class="edit" :aria-expanded="editing" :title="editing ? tr('完成') : tr('编辑队伍')" @click="editing = !editing">
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <path :d="editing ? 'M3 8l3 3 7-7' : 'M2 14l.8-3.6L11.4 2l2.6 2.6L5.6 13.2z M9.6 3.8l2.6 2.6'" />
@@ -726,6 +746,7 @@ watch([appearance, dock, dpr], relayout, { flush: "post" });
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M3 8h10M3 11.5h10" /></svg>
           </button>
         </template>
+        </template>
         <button
           ref="lockButton"
           :class="{ hot: lockHot }"
@@ -742,6 +763,7 @@ watch([appearance, dock, dpr], relayout, { flush: "post" });
         </button>
       </span>
     </header>
+    <template v-if="!menu">
     <div v-if="current && !hudCover && (!dock || postMatch)" class="match-meta" :class="{ 'compact-result': postMatch && !expanded }">
       <div class="match-context" role="status">{{ matchContext }}</div>
       <div v-if="postMatch" class="result-summary" role="status">
@@ -906,7 +928,8 @@ watch([appearance, dock, dpr], relayout, { flush: "post" });
 
 
 
-    <div v-if="failure || reportFailure" class="failure">{{ failure || reportFailure }}</div>
+    </template>
+    <div v-if="failure || (!menu && reportFailure)" class="failure">{{ failure || reportFailure }}</div>
   </div>
 
   <!-- 开局核弹预警 + 阶段末尾提醒直接浮在黑框下方完全透明区：无底框、纯红闪烁、不发光、熄灭完全透明。

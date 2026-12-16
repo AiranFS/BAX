@@ -113,6 +113,7 @@ async function changeExperiment(key: "showExperimentalFeatures" | "airPrediction
 }
 const battle = useSetting(snapshot, "ui.battle");
 const overlayStages = [
+  { key: "menuScale", label: "游戏主菜单", description: "顶部居中显示日志状态和已启用的提醒数量。" },
   { key: "briefingScale", label: "加载名单", description: "左上双栏显示双方名单。名单与部署同时到达时保留 10 秒阅读时间。" },
   { key: "battleScale", label: "部署与战斗", description: "游戏计分栏右侧显示日志计时和提醒，可手动展开名单。" },
   { key: "resultScale", label: "赛后摘要", description: "右下角显示对局摘要，向上展开详情。" },
@@ -439,7 +440,7 @@ async function exportDiag() {
       <div class="row stage-heading">
         <h3 id="stage-scales">{{ tr("分阶段缩放") }}</h3>
         <span class="hint">{{ tr("解锁后拖动悬浮窗，各阶段分别记住位置。") }}</span>
-        <button class="small" @click="run(commands.resetOverlayDocks, '已重置三阶段位置，保留缩放比例')">{{ tr("重置三阶段位置") }}</button>
+        <button class="small" @click="run(commands.resetOverlayDocks, '已重置全部位置，保留缩放比例')">{{ tr("重置全部位置") }}</button>
       </div>
       <div role="group" aria-labelledby="stage-scales">
         <div v-for="stage in overlayStages" :key="stage.key" class="stage-row">

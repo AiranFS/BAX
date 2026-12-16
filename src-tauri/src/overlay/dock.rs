@@ -8,6 +8,7 @@ use crate::snap::Rect;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum Stage {
+    Menu,
     Briefing,
     Battle,
     Result,
@@ -41,6 +42,10 @@ impl Dock {
         let frame = w.min(1920.0 * s);
         let left = (w - frame) / 2.0;
         let (x, y) = match self.stage {
+            Stage::Menu => (
+                (w - f64::from(width)) / 2.0,
+                32.0 * s - f64::from(tooltip_top),
+            ),
             Stage::Briefing => (left + 120.0 * s, 16.0 * s - f64::from(tooltip_top)),
             // 窄屏或放大后超出原版计分栏右侧留白，移到菜单下方。
             Stage::Battle
@@ -128,6 +133,28 @@ mod tests {
             width,
             height,
         }
+    }
+
+    #[test]
+    fn menu_centers_in_the_header_and_keeps_its_own_offset() {
+        let mut docks = Docks::default();
+        assert_eq!(
+            docks.bounds(dock(Menu), 320, 40, (0, 0)),
+            at(800, 32, 320, 40)
+        );
+        docks.drag(dock(Menu), at(820, 50, 320, 40));
+        let large = Dock {
+            stage: Menu,
+            viewport: at(-3840, 0, 3840, 2160),
+        };
+        assert_eq!(
+            docks.bounds(large, 640, 80, (0, 0)),
+            at(-2200, 100, 640, 80)
+        );
+        assert_eq!(
+            docks.bounds(dock(Battle), 296, 68, (0, 0)),
+            at(1324, 8, 296, 68)
+        );
     }
 
     #[test]

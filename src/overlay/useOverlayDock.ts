@@ -17,6 +17,8 @@ export function useOverlayDock(stage: Readonly<Ref<DockStage | null>>, reset: ()
       const view = await commands.getOverlayViewport().catch(() => null);
       if (stopped) return;
       const old = viewport.value;
+      // A previous game's bounds are stale once we leave the game for the desktop.
+      if (!view && stage.value === "menu") viewport.value = null;
       if (view && (view.x !== old?.x || view.y !== old.y || view.width !== old.width || view.height !== old.height)) {
         viewport.value = view;
       }

@@ -21,6 +21,7 @@ test('custom spectators and missing ratings do not enter the team average', () =
 
 test('adaptive stages distinguish unassigned, countdown, running, result and disconnect', () => {
   const scene = stage => fixture.adaptiveMatch('ranked', stage);
+  assert.equal(scene('menu'), null);
   const waiting = scene('waitingRoom');
   assert.equal(waiting.rosterKnown, false);
   assert.ok(waiting.players.every(p => p.team === null));

@@ -13,8 +13,14 @@ test('the dock uses live phases, independent of mode, roster completeness and cl
       assert.equal(dockStage({ ...match, mode, phase, rosterKnown: false }, settings, false, false), target);
     }
   }
-  for (const connection of ['reconnecting','disconnected']) assert.equal(dockStage({ ...match, connection }, settings), null);
-  assert.equal(dockStage(null, settings), null);
+  assert.equal(dockStage({ ...match, connection:'reconnecting' }, settings), null);
+  assert.equal(dockStage({ ...match, phase:'ended', connection:'disconnected' }, settings), 'menu');
+  assert.equal(dockStage(null, settings), 'menu');
+  assert.equal(dockStage(null, settings, true), null);
+  assert.equal(dockStage(null, {...settings, adaptiveLayout:false}), null);
+  const size = dockSize({stage:'menu', viewport:{width:3840,height:2160}},false,2,{...settings, menuScale:1.2});
+  assert.equal(size.width,320);
+  assert.equal(size.zoom,1.2);
   assert.equal(dockStage(match, settings, true, false), null);
   assert.equal(dockStage(match, settings, false, true), null);
   assert.equal(dockStage(match, { ...settings, adaptiveLayout: false }), null);

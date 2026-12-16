@@ -34,7 +34,7 @@ function setAdaptiveScene(mode: PreviewMode, stage: PreviewStage) {
   const m = adaptiveMatch(mode, stage);
   fixtureSnapshot.current = m;
   fixtureSnapshot.alert = null;
-  for (const r of fixtureSnapshot.reminders) r.fireAt = m.clock ? m.clock.startAt + r.atSecs * 1000 : null;
+  for (const r of fixtureSnapshot.reminders) r.fireAt = m?.clock ? m.clock.startAt + r.atSecs * 1000 : null;
 }
 
 export function previewReminder() {
@@ -57,6 +57,7 @@ export function previewOverlayStage(stage: PreviewStage) {
     void emit("bax://snapshot", structuredClone(fixtureSnapshot));
     return;
   }
+  if (stage === "menu") return;
   const match = fixtureSnapshot.current;
   if (!match) return;
   match.matchId = 8999927;

@@ -16,6 +16,21 @@
   scrollbar-width: thin;
 }
 .panel[data-dock] > * { flex: none; }
+.panel[data-dock="menu"] {
+  padding: 6px 9px 6px 14px;
+  background: rgb(var(--bax-bg-rgb) / var(--bax-opacity));
+  box-shadow: inset 3px 0 var(--bax-accent);
+}
+.panel[data-dock="menu"] header { min-height: 28px; gap: 11px; }
+.menu-brand { color: var(--bax-accent-text); font-size: 15px; letter-spacing: .075em; }
+.menu-status { font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.menu-status::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 6px 2px 0; border-radius: 50%; background: var(--bax-soft); }
+.menu-status.ready::before { background: var(--bax-good); }
+.menu-status.warn::before { background: var(--bax-warn); }
+.menu-alerts { margin-left: auto; white-space: nowrap; font-size: 11px; color: var(--bax-soft); }
+.menu-alerts b { margin-left: 2px; font-size: 13px; color: var(--bax-overlay-value); pointer-events: none; }
+.panel[data-dock="menu"] .tools { margin-left: 0; padding-left: 6px; border-left: 1px solid var(--bax-border); }
+.panel[data-dock="menu"] .tools button { width: 25px; height: 26px; }
 .panel[data-dock="briefing"] { --direction: to left; }
 .panel[data-dock] header {
   margin: 0;

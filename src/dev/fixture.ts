@@ -479,11 +479,12 @@ export function fixtureReport(id: number): MatchReportView | null {
 }
 
 export type PreviewMode = "ranked" | "custom" | "pve";
-export const previewStages = ["waitingRoom", "loading", "deployment", "battle", "ended", "exited"] as const;
+export const previewStages = ["menu", "waitingRoom", "loading", "deployment", "battle", "ended", "exited"] as const;
 export type PreviewStage = typeof previewStages[number];
 const initialMatch = fixtureSnapshot.current!;
 
 export function adaptiveMatch(mode: PreviewMode, stage: PreviewStage) {
+  if (stage === "menu") return null;
   const m = structuredClone(initialMatch);
   m.mode = mode;
   if (mode === "ranked") {
@@ -523,6 +524,7 @@ export function adaptiveMatch(mode: PreviewMode, stage: PreviewStage) {
 export function previewDock(stage: DockStage, w: number, h: number, width: number, height: number) {
   const s = h / 1080;
   const left = (w - Math.min(w, h * 16 / 9)) / 2;
+  if (stage === "menu") return { x: (w - width) / 2, y: 32 * s };
   if (stage === "briefing") return { x: left + 120 * s, y: 16 * s };
   if (stage === "result") return { x: left + Math.min(w, 1920 * s) - 60 * s - width, y: 1064 * s - height };
   return w < 1.75 * h || width > 312 * s ? { x: w - 16 * s - width, y: 112 * s } : { x: left + 1620 * s - width, y: 8 * s };
