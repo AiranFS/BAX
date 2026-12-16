@@ -98,6 +98,7 @@ pub fn data_root() -> Option<PathBuf> {
         non_empty("BAX_DATA_DIR"),
         exe.as_deref().and_then(Path::parent),
         app_data,
+        cfg!(debug_assertions),
     )
 }
 
@@ -135,6 +136,7 @@ fn resolve_data_dir(
     explicit: Option<PathBuf>,
     executable_dir: Option<&Path>,
     app_data: Option<PathBuf>,
+    debug_build: bool,
 ) -> Option<PathBuf> {
     explicit
         .or_else(|| {
@@ -142,7 +144,7 @@ fn resolve_data_dir(
             let data = dir.join("data");
             (dir.join("bax.portable").is_file() || store_path(&data).is_file()).then_some(data)
         })
-        .or_else(|| app_data.map(|dir| dir.join("BAX")))
+        .or_else(|| app_data.map(|dir| dir.join(if debug_build { "BAX-Debug" } else { "BAX" })))
 }
 
 /// 数据目录下的长期库文件。
@@ -163,6 +165,17 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn default_roots_isolate_debug_from_release() {
+        let system = Path::new("local");
+        let debug_root = resolve_data_dir(None, None, Some(system.into()), true).expect("调试目录");
+        let release_root =
+            resolve_data_dir(None, None, Some(system.into()), false).expect("正式目录");
+        assert_ne!(debug_root, release_root);
+        assert_eq!(debug_root, system.join("BAX-Debug"));
+        assert_eq!(release_root, system.join("BAX"));
+    }
+
+    #[test]
     fn portable_notes_survive_relocation_and_direct_launch() {
         let temp = tempfile::tempdir().expect("临时目录");
         let old = temp.path().join("旧 版本");
@@ -170,9 +183,10 @@ mod tests {
         let system = temp.path().join("local");
         fs::create_dir(&old).expect("旧目录");
         fs::create_dir(&new).expect("新目录");
-        let resolve =
-            |dir: &Path| resolve_data_dir(None, Some(dir), Some(system.clone())).expect("目录");
-        assert_eq!(resolve(&old), system.join("BAX"));
+        let resolve = |dir: &Path| {
+            resolve_data_dir(None, Some(dir), Some(system.clone()), true).expect("目录")
+        };
+        assert_eq!(resolve(&old), system.join("BAX-Debug"));
         fs::write(old.join("bax.portable"), []).expect("便携标志");
         assert_eq!(resolve(&old), old.join("data"));
         let id = PlayerId(101);
@@ -191,7 +205,7 @@ mod tests {
         );
         let custom = temp.path().join("自选目录");
         assert_eq!(
-            resolve_data_dir(Some(custom.clone()), Some(&new), None),
+            resolve_data_dir(Some(custom.clone()), Some(&new), Some(system), true),
             Some(custom)
         );
     }
