@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { compactLabel, tr } from "../i18n/vue";
 import { overlayTooltipKey } from "../shared/overlay-tooltip";
-import { boardCells, dockPlacement, dockSize, dockStage, overlayMode, visibleRows } from "../shared/overlay-layout";
+import { boardCells, comparison, dockPlacement, dockSize, dockStage, overlayMode, visibleRows } from "../shared/overlay-layout";
 import { useOverlayDock } from "./useOverlayDock";
 import DockComparison from "./DockComparison.vue";
 import ReplayRoster from "./ReplayRoster.vue";
@@ -257,23 +257,21 @@ const playerRatings = usePlayerRatings("overlay", () => teams.value.flatMap(grou
   // 评级用到生涯统计：名单上的资料陆续取回后重算。
   () => current.value?.players.map(p => p.profileFetchedAt ?? 0).join(","));
 
-/**
- * 收起时的双色计量条：按 ELO 的期望得分公式，由两队均分差算出左边一队的胜率，
- * E = 1 / (1 + 10^((右 − 左) / 400))。均分只算有 ELO 的玩家。
- */
+// 与自适应布局共享预测条件，保留自由侧栏的本方优先顺序。
 const meter = computed(() => {
   if (!current.value?.rosterKnown) return null;
-  const [left, right] = teams.value.filter(g => g.key !== "spectators");
-  if (!left || !right) return null;
+  const matchup = comparison(mode.value, teams.value, "roster");
+  if (!matchup) return null;
+  const { left, right, share } = matchup;
   const a = left.averageValue;
   const b = right.averageValue;
-  if (a == null || b == null) return { left, right, share: 0.5, known: false, title: "" };
-  const share = 1 / (1 + 10 ** ((b - a) / 400));
+  const coverage = tr("有 ELO 的玩家：{0} {1}/{2}，{3} {4}/{5}", left.title, left.rated, left.count, right.title, right.rated, right.count);
+  if (share == null || a == null || b == null) return { left, right, share: 0.5, known: false, title: coverage };
   const diff = Math.round(a - b);
   const title = [
     tr("{0}胜率 {1}，{2}胜率 {3}（按 ELO 均分差估算）", left.title, percent(share), right.title, percent(1 - share)),
     tr("均分差 {0}{1}", diff > 0 ? "+" : "", diff),
-    tr("有 ELO 的玩家：{0} {1}/{2}，{3} {4}/{5}", left.title, left.rated, left.count, right.title, right.rated, right.count),
+    coverage,
   ].join("\n");
   return { left, right, share, known: true, title };
 });
@@ -906,7 +904,12 @@ watch([appearance, dockTarget, dpr], relayout, { flush: "post" });
             <span class="odds-label">{{ compactLabel("胜率") }}</span>
             <span :class="meter.right.tone"><AnimatedNumber :key="`r${oddsShown}`" :value="100 - Math.round(meter.share * 100)" :enabled="appearance.animations" />%</span>
           </span>
-          <span v-else class="odds odds-label">{{ tr("等待资料") }}</span>
+          <span v-else class="odds odds-label">
+            <template v-if="meter.left.rated < meter.left.count || meter.right.rated < meter.right.count">
+              {{ meter.left.rated }}/{{ meter.left.count }} · {{ meter.right.rated }}/{{ meter.right.count }}
+            </template>
+            <template v-else>{{ tr("赛前均分") }}</template>
+          </span>
           <span class="side" :class="meter.right.tone">
             <AnimatedNumber class="side-avg" :value="meter.right.averageValue" :enabled="appearance.animations" />
             <span class="side-title">{{ meter.right.title }}</span>

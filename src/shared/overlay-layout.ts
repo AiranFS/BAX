@@ -78,11 +78,14 @@ export function boardCells(items: OverlayItem[]): string[] | null {
   });
 }
 
-/** Board and strip share game order. A partial average is useful, a partial probability is misleading. */
-export function comparison(mode: MatchMode, groups: RosterGroup[]) {
-  const left = groups.find(g => g.key === "alpha");
-  const right = groups.find(g => g.key === "bravo");
-  if (!left || !right) return null;
+/** The dock follows game order; the sidebar keeps the friendly team first. */
+export function comparison(mode: MatchMode, groups: RosterGroup[], order: "game" | "roster" = "game") {
+  const alpha = groups.find(g => g.key === "alpha");
+  const bravo = groups.find(g => g.key === "bravo");
+  if (!alpha || !bravo) return null;
+  const reversed = order === "roster" && groups.indexOf(bravo) < groups.indexOf(alpha);
+  const left = reversed ? bravo : alpha;
+  const right = reversed ? alpha : bravo;
   const a = left.averageValue, b = right.averageValue;
   const complete = left.count === right.count && left.rated === left.count && right.rated === right.count;
   const share = mode !== "pve" && complete && a != null && b != null ? 1 / (1 + 10 ** ((b - a) / 400)) : null;

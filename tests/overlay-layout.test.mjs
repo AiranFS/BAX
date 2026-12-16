@@ -142,3 +142,17 @@ test('docked result is compact once; manual expansion survives late snapshots; f
   assert.equal(auto.update(end,settings,6001,null),true);
   assert.equal(auto.update(end,{ ...settings,autoExpand:false },6100,'result'),null);
 });
+
+test('free sidebar follows friendly-first order and suppresses incomplete or PvE predictions', () => {
+  const a = { key:'alpha', count:5, rated:5, averageValue:1600 };
+  const b = { key:'bravo', count:5, rated:5, averageValue:2000 };
+  const full = comparison('ranked', [b, a], 'roster');
+  assert.equal(full.left, b);
+  assert.ok(Math.abs(full.share - 10/11) < .0001);
+  for (const other of [{ ...b, rated:1 }, { ...b, count:4, rated:4 }]) {
+    const partial = comparison('ranked', [other, a], 'roster');
+    assert.equal(partial.left.averageValue, 2000);
+    assert.equal(partial.share, null);
+  }
+  assert.equal(comparison('pve', [b, a], 'roster').share, null);
+});
