@@ -1,20 +1,33 @@
 import { tr } from "../../i18n/vue";
 import type { MatchReportView } from "../../shared/bindings/MatchReportView";
 import type { PlayerReport } from "../../shared/bindings/PlayerReport";
-import { preferenceAxes } from "../../shared/player-analysis";
+import { combatAxes, preferenceAxes } from "../../shared/player-analysis";
 import type { PerformanceStats, RadarValues } from "../career/performance";
 
-// 与 playerAverages 保持相同轴序和样本阈值；单场可查看自定义比赛，缺失值保留为空。
+// 单场使用官方汇总；即使缺少逐次出兵记录，仍可按实际时长折算。
 export function matchRadar(p: PlayerReport, seconds: number | null): RadarValues {
   const values = preferenceAxes.map(axis => p.composition.find(c => c.class === axis.key)?.value ?? 0);
   const total = values.reduce((sum, value) => sum + value, 0);
   const per45 = (score: number | null) =>
-    p.sorties && seconds != null && seconds >= 900 && score != null && score >= 0 ? score * 2700 / seconds : null;
-  const efficiency = p.sorties && seconds != null && seconds > 0 && p.spawnedScore != null && p.spawnedScore >= 0
+    seconds != null && seconds > 0 && score != null && score >= 0 ? score * 2700 / seconds : null;
+  const efficiency = seconds != null && seconds > 0 && p.spawnedScore != null && p.spawnedScore >= 0
     ? p.spawnedScore * 60 / seconds : null;
   return {
-    combat: [per45(p.destructionScore), p.sorties ? p.objectives : null, per45(p.lossesScore), efficiency],
+    combat: [per45(p.destructionScore), p.objectives, per45(p.lossesScore), efficiency],
     preferences: values.map(value => total > 0 ? value * 100 / total : null),
+  };
+}
+
+// 基准按玩家定义；每轴按实际有数据的玩家计算均值。
+export function teamRadar(players: PlayerReport[], seconds: number | null): RadarValues {
+  const samples = players.map(player => matchRadar(player, seconds));
+  const mean = (key: keyof RadarValues, index: number) => {
+    const values = samples.map(sample => sample[key][index]).filter(n => n != null);
+    return values.length ? values.reduce((sum, n) => sum + n, 0) / values.length : null;
+  };
+  return {
+    combat: combatAxes.map((_, i) => mean("combat", i)),
+    preferences: preferenceAxes.map((_, i) => mean("preferences", i)),
   };
 }
 

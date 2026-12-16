@@ -8,9 +8,7 @@ import { computed, ref, useId, watch } from "vue";
 
 import type { StudyRow } from "../shared/bindings/StudyRow";
 import type { MatchReportView } from "../shared/bindings/MatchReportView";
-import PerformanceOverview from "./career/PerformanceOverview.vue";
-import type { RadarValues } from "./career/performance";
-import { careerFilter } from "./career/model";
+import ReportPerformance from "./report/ReportPerformance.vue";
 import { matchPerformance, matchRadar } from "./report/performance";
 import MatchTeamOverview from "./MatchTeamOverview.vue";
 import PlayerClassBars, { type ClassBarRow } from "./PlayerClassBars.vue";
@@ -38,9 +36,6 @@ import { openPlayer, openReplay, reportReturn } from "./navigation";
 import { curveSecond, leadIn, teamCurve, validTime } from "./review";
 import ReviewTime from "./ReviewTime.vue";
 import ReviewIntervals from "./ReviewIntervals.vue";
-import ReplayNotes from "./ReplayNotes.vue";
-import PlayerRatingBadge from "../shared/PlayerRatingBadge.vue";
-import { usePlayerRatings } from "../shared/usePlayerRatings";
 import UnitPreferenceBadge from "../shared/UnitPreferenceBadge.vue";
 import { usePlayerValues } from "../shared/usePlayerValues";
 import { shown } from "../shared/player-display";
@@ -50,7 +45,6 @@ import { replayPlayerName, useMatchReplay } from "./useMatchReplay";
 
 const report = ref<HTMLElement>();
 const explorer = ref<InstanceType<typeof SortieExplorer>>();
-const notes = ref<InstanceType<typeof ReplayNotes>>();
 const restored = reportReturn?.value;
 let pendingReturn = restored;
 const showProfiles = ref(restored?.profiles ?? false);
@@ -63,7 +57,6 @@ const snapshot = useSnapshot();
 const view = ref<MatchReportView | null>(null);
 const preferences = usePlayerValues(() => shown(snapshot.value, "history", "unitPreference")
   ? view.value?.analysis?.players.map(p => p.id) ?? [] : [], commands.unitPreferences);
-const playerRatings = usePlayerRatings("history", () => view.value?.analysis?.players.map(p => p.id) ?? []);
 const loading = ref(false);
 const failure = ref<string | null>(null);
 const expanded = ref<number | null>(restored?.expanded ?? null);
@@ -203,26 +196,13 @@ const personalPlayer = computed(() => participants.value.find(p => p.id === pers
 const personalRadar = computed(() => personalPlayer.value
   ? matchRadar(personalPlayer.value, view.value?.analysis?.durationSecs ?? null) : null);
 watch([() => props.id, personalId, () => props.perspectiveId], () => { focusId.value = null; });
-const focusPlayer = computed(() => participants.value.find(p => p.id === focusId.value)
-  ?? participants.value.find(p => p.id === (props.perspectiveId ?? localId.value)));
+const focusPlayer = computed(() => participants.value.find(p => p.id === focusId.value));
 const performance = computed(() => focusPlayer.value && view.value ? matchPerformance(focusPlayer.value, view.value) : null);
-
-const historyRadar = ref<RadarValues | null>(null);
-const baseline = computed(() => focusPlayer.value?.id === personalId.value ? historyRadar.value : null);
-watch([personalId, () => snapshot.value?.archive.reportSeq, isCancelled], async ([accountId], _, onCleanup) => {
-  historyRadar.value = null;
-  if (accountId == null || isCancelled()) return;
-  let current = true;
-  onCleanup(() => { current = false; });
-  try {
-    const summary = await commands.careerSummary(careerFilter(accountId, 30));
-    if (current && summary.filter.accountId === accountId && (summary.radar.games || summary.radar.preferenceGames)) {
-      historyRadar.value = summary.radar;
-    }
-  } catch {
-    // 本场表现独立于可选的历史对照。
-  }
-}, { immediate: true });
+const performancePanel = ref<HTMLElement>();
+function inspectPlayer(id: number) {
+  focusId.value = id;
+  performancePanel.value?.scrollIntoView({ block: "nearest" });
+}
 
 const scoreboard = computed(() => players.value
   .map(p => ({ ...p, delta: eloDelta(p) }))
@@ -249,7 +229,7 @@ function playReplay(atSeconds?: number) {
   openReplay({ id: props.id, atSeconds, map: reportMap.value, observer: replayObserver.value, selfId: localId.value, team: selfTeam.value,
     roster: players.value.map(({ id, team }) => ({ id, team })) }, {
     scroll: scroller()?.scrollTop ?? 0, profiles: showProfiles.value, expanded: expanded.value, players: [...replayExpanded.value],
-    hiddenCurves: [...hiddenCurves.value], reviewWindow: reviewWindow.value, notesOpen: notes.value?.expanded ?? false,
+    hiddenCurves: [...hiddenCurves.value], reviewWindow: reviewWindow.value,
     details: [...extraDetails.value], explorer: explorer.value?.snapshot(),
     unitScroll: unitLists().map(list => list.scrollTop), tableLeft: table()?.scrollLeft ?? 0,
     journalOpen: !!report.value?.querySelector(".journal-actions .notes[aria-expanded=true]"),
@@ -415,13 +395,7 @@ function pendingText(row: StudyRow | null | undefined): string {
   <section ref="report" class="card report">
     <div class="row head" :class="{ 'with-actions': $slots.actions }">
       <h2>{{ mapLabel(reportMap ?? "") || (view?.analysis?.mapId != null ? tr("地图 #{0}", view.analysis.mapId) : tr("战报")) }}</h2>
-      <label v-if="participants.length" class="focus-picker">{{ tr("玩家") }}
-        <select class="composition-metric" :value="focusPlayer?.id ?? ''" @change="focusId = Number(($event.target as HTMLSelectElement).value)">
-          <option v-if="!focusPlayer" disabled value="">{{ tr("选择玩家") }}</option>
-          <option v-for="p in participants" :key="p.id" :value="p.id">{{ name(p) }} · {{ teamNames[p.team!] }}</option>
-        </select>
-      </label>
-      <slot name="actions" :radar="personalRadar" :strength="personalPlayer ? playerRatings[personalPlayer.id]?.strength : null"><span class="hint num">{{ tr("对局 ID {0}", id) }}</span></slot>
+      <slot name="actions" :radar="personalRadar"><span class="hint num">{{ tr("对局 ID {0}", id) }}</span></slot>
       <HistoryLogToolbar :match-id="id" :player-preview="perspectiveId != null" :cancelled="row?.report.state === 'cancelled'" />
     </div>
     <p v-if="failure" class="error">{{ failure }}</p>
@@ -429,11 +403,11 @@ function pendingText(row: StudyRow | null | undefined): string {
       <p class="hint">{{ tr("{0} · 已归档。专精识别和战报统计仅适用于多人对战。", view.mode === "unknown" ? tr("模式未确认") : matchModeNames[view.mode]) }}</p>
     </template>
     <template v-else-if="view?.analysis">
-      <div class="row head">
+      <div class="row metadata">
         <span class="hint">{{ matchModeNames[view.mode] }} · {{ view.analysis.teams[0]?.players ?? 0 }} v {{ view.analysis.teams[1]?.players ?? 0 }}<template v-if="view.mode === 'custom'"> {{ tr("· 不计入玩家统计") }}</template></span>
         <MatchTag v-if="perspectiveId == null && row?.selfTeam === 'spectators'" kind="spectator" />
         <MatchTag v-else-if="view.isDraw" kind="draw" />
-        <span v-else-if="result && !focusPlayer" class="result" :class="result === tr('胜') ? 'win' : 'loss'">{{ result }}</span>
+        <span v-else-if="result" class="result" :class="result === tr('胜') ? 'win' : 'loss'">{{ result }}</span>
         <span class="hint">
           {{ tr("{0} · 时长 {1}", date(view.analysis.startTime ?? row?.at), view.analysis.durationSecs != null ? mmss(view.analysis.durationSecs * 1000) : "–") }}
         </span>
@@ -441,28 +415,27 @@ function pendingText(row: StudyRow | null | undefined): string {
       <p v-if="view.spectators.length" class="hint">{{ tr("旁观者 {0} 人：", view.spectators.length) }}<template v-for="(p, i) in view.spectators" :key="p.id"><span v-if="i">{{ tr("、") }}</span><a class="name" href="#" @click.prevent="openPlayer(p.id)">{{ p.name ?? `ID ${p.id}` }}</a></template></p>
       <p v-if="view.aiPlayers.some(n => n > 0)" class="hint">{{ tr("AI：Alpha {0} · Bravo {1}；下方统计为真人玩家。", view.aiPlayers[0], view.aiPlayers[1]) }}</p>
 
-      <PerformanceOverview v-if="focusPlayer && performance" v-bind="performance" :player-id="focusPlayer.id"
-        :name="name(focusPlayer)" :strength="playerRatings[focusPlayer.id]?.strength" :baseline="baseline" />
-      <div v-if="participants.length" class="row performance-heading">
-        <h3>{{ tr("双方表现") }}</h3><span class="hint">{{ tr("选择玩家，查看上方的个人分析") }}</span>
+      <div v-if="participants.length" ref="performancePanel" class="performance-panel">
+        <div class="row performance-heading">
+          <h3>{{ focusPlayer ? tr("本场数据") : tr("双方表现") }}</h3>
+          <button v-if="focusPlayer" type="button" @click="focusId = null">← {{ tr("返回双方表现") }}</button>
+          <select v-model="focusId" class="composition-metric" :aria-label="tr('选择玩家')">
+            <option :value="null">{{ tr("选择玩家") }}</option>
+            <optgroup v-for="team in teamOrder" :key="team" :label="teamLabel(team)">
+              <option v-for="p in participants.filter(p => p.team === team)" :key="p.id" :value="p.id">{{ name(p) }}</option>
+            </optgroup>
+          </select>
+        </div>
+        <ReportPerformance :analysis="view.analysis" :teams="teamOrder" :team-color="teamColor" :team-label="teamLabel"
+          :player="focusPlayer" :performance="performance" :draw="view.isDraw" />
       </div>
       <div class="teams">
         <div v-for="team in teamOrder" :key="team" class="team" :style="{ borderTopColor: teamColor(team) }">
           <template v-for="t in view.analysis.teams.filter((x) => x.team === team)" :key="t.team">
             <div class="row">
               <strong>{{ teamLabel(team) }}</strong>
-              <span v-if="t.won != null" :class="t.won ? 'ok' : 'hint'">{{ t.won ? tr("获胜") : tr("失败") }}</span>
               <span class="hint">{{ tr("{0} 人 · 均分 {1}", t.players, rating(t.avgRating)) }}</span>
-              <span class="points num">{{ t.points == null ? "–" : count(t.points) + tr(" 分") }}</span>
             </div>
-            <dl class="figures">
-              <div><dt>{{ tr("出兵价值") }}</dt><dd class="num">{{ tr("{0} 分", count(t.deployedValue)) }}</dd></div>
-              <div><dt>{{ tr("击毁价值") }}</dt><dd class="num">{{ tr("{0} 分", count(t.destructionScore)) }}</dd></div>
-              <div><dt>{{ tr("损失价值") }}</dt><dd class="num">{{ tr("{0} 分", count(t.lossesScore)) }}</dd></div>
-              <div><dt>{{ tr("击毁 / 损失") }}</dt><dd class="num">{{ count(t.destruction) }} / {{ count(t.losses) }}</dd></div>
-              <div><dt>{{ tr("占点") }}</dt><dd class="num">{{ count(t.objectives) }}</dd></div>
-              <div><dt>{{ tr("补给消耗") }}</dt><dd class="num">{{ count(t.supplyConsumed) }} kg</dd></div>
-            </dl>
             <table v-if="t.players" class="team-stats" :aria-label="tr('{0}玩家战绩', teamLabel(team))">
               <thead>
                 <tr>
@@ -475,7 +448,7 @@ function pendingText(row: StudyRow | null | undefined): string {
               </thead>
               <tbody>
                 <template v-for="p in scoreboard.filter(p => p.team === team)" :key="p.id">
-                  <tr class="score-row" :class="{ self: p.id === focusPlayer?.id }" @click="focusId = p.id">
+                  <tr class="score-row" :class="{ self: p.id === focusPlayer?.id }" @click="inspectPlayer(p.id)">
                     <th scope="row" class="left">
                       <div class="score-player">
                         <button v-if="destructions" type="button" class="disclose" :aria-label="tr('{0}的单位摧毁明细', name(p))"
@@ -484,9 +457,8 @@ function pendingText(row: StudyRow | null | undefined): string {
                         </button>
                         <button type="button" class="choose-player" :aria-pressed="p.id === focusPlayer?.id"
                           :title="tr('查看{0}的本场表现', name(p))" :aria-label="tr('查看{0}的本场表现', name(p))"
-                          @click.stop="focusId = p.id">
+                          @click.stop="inspectPlayer(p.id)">
                           <span class="swatch" :style="{background:playerColor(p.id)}" aria-hidden="true" />
-                          {{ playerRatings[p.id]?.strength?.grade }}
                         </button>
                         <a class="name" href="#" :title="name(p)" @click.prevent.stop="openPlayer(p.id)">{{ name(p) }}</a>
                         <span v-if="p.delta" class="num delta" :class="{ up: Number(p.delta) > 0, down: Number(p.delta) < 0 }"
@@ -509,7 +481,7 @@ function pendingText(row: StudyRow | null | undefined): string {
       </div>
       <div v-if="perspectiveId == null && view.analysis.matchId === id && players.length" class="history-profiles">
         <button id="history-team-toggle" type="button" :aria-expanded="showProfiles" @click="showProfiles = !showProfiles">
-          <span aria-hidden="true">{{ showProfiles ? "▾" : "▸" }}</span> {{ tr("队伍画像") }}
+          <span aria-hidden="true">{{ showProfiles ? "▾" : "▸" }}</span> {{ tr("赛前队伍画像") }}
         </button>
         <MatchTeamOverview v-if="showProfiles" :key="id" :history="view.analysis" :self-team="selfTeam" />
       </div>
@@ -533,7 +505,6 @@ function pendingText(row: StudyRow | null | undefined): string {
       </div>
       <p v-if="replayBusy" class="hint" role="status">{{ replayBusy }}</p>
       <p v-else-if="replayError" class="error" role="alert">{{ replayError }}</p>
-      <ReplayNotes ref="notes" :key="id" :id="id" :initial-open="reportReturn?.notesOpen" :available="!!replayAvailable" @jump="playReplay" />
       <details v-for="p in extraReplayPlayers" :key="p.id ?? 'unknown'" class="replay-extra"
         :open="extraDetails.has(p.id)" @toggle="toggleExtra(p.id, $event)">
         <summary>{{ tr("{0} · 单位摧毁明细", replayPlayerName(p)) }}</summary>
@@ -593,7 +564,6 @@ function pendingText(row: StudyRow | null | undefined): string {
                   <span class="swatch" :style="{ background: playerColor(p.id) }" />
                   <a href="#" class="name" :title="tr('打开玩家档案')" @click.prevent.stop="openPlayer(p.id)">{{ name(p) }}</a>
                   <UnitPreferenceBadge :preference="preferences[p.id]" />
-                  <PlayerRatingBadge :rating="playerRatings[p.id]" />
                   <span v-if="p.deserter" class="flag" :title="tr('游戏记录的离场')">{{ tr("提前离场") }}</span>
                 </div>
               </td>
@@ -668,10 +638,11 @@ function pendingText(row: StudyRow | null | undefined): string {
 .replay-panel p, .replay-extra { margin-top: 6px; }
 .replay-panel > .row { flex-wrap: wrap; }
 .replay-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-inline-start: auto; }
-.focus-picker { display:flex; align-items:center; gap:6px; margin-inline-start:auto; min-width:0; }
-.focus-picker select { max-width:min(18em, 45vw); min-width:0; }
-.performance-heading { justify-content:space-between; margin-top:16px; }
-.performance-heading h3 { margin:0; }
+.metadata { gap: .55em; margin-top: .35em; }
+.performance-panel { border-block: 1px solid var(--bax-border); margin-top: .8em; padding-block: .75em; scroll-margin-block: 1em; }
+.performance-heading { gap: .5em; }
+.performance-heading h3 { margin: 0 auto 0 0; }
+.performance-heading select { min-width: 0; max-width: min(18em, 46%); }
 .team-stats .choose-player { display:flex; align-items:center; flex:none; padding:0 4px; min-width:18px; height:24px; border:0; background:transparent; }
 .team-stats .choose-player[aria-pressed="true"] { box-shadow:inset 2px 0 var(--bax-accent-text); }
 .team-stats .score-row.self { background:color-mix(in srgb,var(--bax-accent) 9%,transparent); }
@@ -697,6 +668,7 @@ function pendingText(row: StudyRow | null | undefined): string {
   .teams { grid-template-columns: 1fr !important; }
 }
 
+.head, .metadata, .performance-heading { flex-wrap: wrap; }
 .head.with-actions { container: report-actions / inline-size; gap: .3em .45em; }
 .head.with-actions :deep(.trigger) { margin-inline-start: 0; }
 .head h2 {
@@ -734,30 +706,6 @@ function pendingText(row: StudyRow | null | undefined): string {
   border-top: 2px solid;
   border-radius: var(--bax-radius-sm);
   background: var(--bax-surface-2);
-}
-
-.points {
-  margin-left: auto;
-  font-size: calc(18px * var(--bax-font-scale));
-  font-weight: 600;
-  color: var(--bax-value);
-}
-
-.figures {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px 12px;
-  margin: 8px 0 0;
-}
-
-.figures dt {
-  font-size: calc(12px * var(--bax-font-scale));
-  color: var(--bax-muted);
-}
-
-.figures dd {
-  margin: 0;
-  font-weight: 600;
 }
 
 .team-stats {
