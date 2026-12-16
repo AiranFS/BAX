@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { tr } from "../i18n/vue";
-import { computed, nextTick, ref } from "vue";
+import { computed, defineAsyncComponent, nextTick, ref } from "vue";
 
 import { useAppStatus, useSnapshot } from "../shared/engine";
 import { errorNames } from "../shared/format";
@@ -29,10 +29,12 @@ async function openUpdate() {
   await nextTick();
   document.getElementById("app-update")?.focus();
 }
-const panels = { match: MatchPanel, history: HistoryPanel, replay: ReplayPanel, players: PlayersPanel, reminders: RemindersPanel, settings: SettingsPanel };
+const CareerPanel = defineAsyncComponent(() => import("./CareerPanel.vue"));
+const panels = { match: MatchPanel, career: CareerPanel, history: HistoryPanel, replay: ReplayPanel, players: PlayersPanel, reminders: RemindersPanel, settings: SettingsPanel };
 /** 导航与刊头上的页名；英文代号只在皮肤打开刊头时显示 */
 const pages: Record<Tab, { title: string; code: string }> = {
   match: { get title() { return tr("当前对局"); }, code: "LIVE MATCH" },
+  career: { get title() { return tr("我的战绩"); }, code: "RANKED STATS" },
   history: { get title() { return tr("比赛记录"); }, code: "MATCH LOG" },
   replay: { get title() { return tr("对局回放"); }, code: "REPLAY" },
   players: { get title() { return tr("玩家"); }, code: "PLAYER FILES" },
@@ -62,7 +64,7 @@ const apiLine = computed(() => {
         </button>
         <div class="brand">BAX</div>
       </div>
-      <button v-for="t in tabs" :key="t" :class="{ active: tab === t }" @click="openTab(t)">{{ pages[t].title }}</button>
+      <button v-for="t in tabs" :key="t" :class="{ active: tab === t }" :aria-current="tab === t ? 'page' : undefined" @click="openTab(t)">{{ pages[t].title }}</button>
       <div class="status">
         <button v-if="appStatus?.update?.version && (!appStatus.update.automatic || appStatus.update.state === 'ready')" @click="openUpdate">{{ tr("新版本 {0}", appStatus.update.version) }}</button>
         <div :class="{ error: snapshot?.log.error }">{{ logLine }}</div>
@@ -129,6 +131,8 @@ nav {
   border-right: 1px solid var(--bax-border);
   box-shadow: var(--bax-nav-shadow);
   counter-reset: bax-nav;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .brand-row {
@@ -181,6 +185,7 @@ nav button {
 /* 导航项前的编号，--bax-nav-index 为 none 时不生成 */
 nav > button {
   counter-increment: bax-nav;
+  flex-shrink: 0;
 }
 
 nav > button::before {
@@ -485,6 +490,18 @@ main {
   .mast-code { margin: .45em 0 0; font-size: .92em; color: var(--bax-fg); letter-spacing: .09em; }
 }
 
+/* 最小窗口仍看得到七个入口，状态区可继续向下滚动。 */
+@media (min-width: 651px) and (max-height: 560px) {
+  nav { gap: 1px; padding-block: 6px; }
+  .brand-row { padding-bottom: 3px; }
+  .brand-row::after { display: none; }
+  @container style(--bax-nav-layout: rail) {
+    nav { padding-block: 0; }
+    .brand-row { margin-bottom: 5px; }
+    nav > button { min-height: calc(35px * var(--bax-font-scale)); padding-inline: 8% 3%; }
+    .status::before { height: 0; margin-block: 5px; }
+  }
+}
 @media (max-width: 650px) {
   .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   nav { flex-direction: row; align-items: center; flex-wrap: wrap; padding: 8px; border-right: 0; border-bottom: 1px solid var(--bax-border); box-shadow: none; }

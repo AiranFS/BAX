@@ -1,4 +1,5 @@
 // 开发页专用：仅用 fixture 中的虚构比赛模拟 IPC。刷新页面即恢复，绝不写入本机库。
+import type { CareerSummary } from "../shared/bindings/CareerSummary";
 import type { StudyFilter } from "../shared/bindings/StudyFilter";
 import type { StudyPage } from "../shared/bindings/StudyPage";
 import type { StudyRow } from "../shared/bindings/StudyRow";
@@ -55,8 +56,8 @@ export function createStudyDemo(params: URLSearchParams, hasReplay: (id: number)
       const spectator = match.selfTeam === "spectators";
       const mode = !report ? "unknown" : params.has("pve") ? "pve" : params.has("custom") ? "custom" : "ranked";
       const ranked = !spectator && mode === "ranked" && player;
-      const ratingBefore = ranked ? player.oldRating : null;
-      const ratingAfter = ranked ? player.newRating : null;
+      const ratingBefore = ranked && !params.has("noRating") ? player.oldRating : null;
+      const ratingAfter = ranked && !params.has("noRating") ? player.newRating : null;
       return {
         ...match, at: report?.analysis?.startTime ?? match.at, mode, selfId: fixtureSnapshot.selfId, hasLocalLog,
         outcome: match.report.state === "cancelled" ? "cancelled" : match.isDraw ? "draw"
@@ -113,5 +114,48 @@ export function createStudyDemo(params: URLSearchParams, hasReplay: (id: number)
         tags: [...new Set(all.flatMap(r => r.journal.tags))] },
     };
   }
-  return { page, read, save };
+
+  function career(input: Partial<StudyFilter>): CareerSummary {
+    const { filter, rows, facets, totals } = page({ ...input, personal: true, mode: input.mode ?? "ranked" }, Number.MAX_SAFE_INTEGER);
+    const coverage = page({ ...filter, mode: null }).totals;
+    function groups<T>(values: T[], matches: (row: StudyRow, key: T) => boolean) {
+      return values.map(key => ({ key, totals: demoTotals(rows.filter(r => matches(r, key))) })).filter(g => g.totals.total);
+    }
+    const ordered = [...rows].reverse().filter(r => r.at != null);
+    const dates = [...new Set(ordered.map(r => localDay(r.at!)))];
+    const streaks = { current: 0, longestWin: 0, longestLoss: 0 };
+    for (const r of ordered) {
+      streaks.current = r.outcome === "win" ? Math.max(0, streaks.current) + 1
+        : r.outcome === "loss" ? Math.min(0, streaks.current) - 1 : 0;
+      streaks.longestWin = Math.max(streaks.longestWin, streaks.current);
+      streaks.longestLoss = Math.max(streaks.longestLoss, -streaks.current);
+    }
+    const performance: CareerSummary["performance"] = {
+      kills: 0, losses: 0, objectives: 0, suppliedAllies: 0, destructionScore: 0, lossScore: 0, spawnedScore: 0,
+      destructionScoreSamples: 0, lossScoreSamples: 0, spawnedScoreSamples: 0,
+    };
+    for (const { performance: p } of rows) {
+      if (!p) continue;
+      for (const key of ["kills", "losses", "objectives", "suppliedAllies"] as const) performance[key] += p[key];
+      for (const key of ["destructionScore", "lossScore", "spawnedScore"] as const) {
+        if (p[key] == null) continue;
+        performance[key] += p[key];
+        performance[`${key}Samples`]++;
+      }
+    }
+    return {
+      filter, facets, totals, coverage, streaks, performance,
+      daily: groups(dates, (r, day) => r.at != null && localDay(r.at) === day),
+      maps: groups(facets.maps, (r, map) => r.map === map),
+      factions: groups(facets.factions, (r, faction) => r.faction === faction),
+      versions: groups(facets.versions, (r, version) => r.version === version),
+      specs: groups(facets.specs, (r, specs) => String(r.specs) === String(specs)),
+      queues: groups(["solo", "party", "unknown"] as const, (r, queue) => r.journal.queue === queue),
+      teammates: roster.map(({ id, name }) => ({ id, name, totals: page({ ...filter, teammateId: id }).totals }))
+        .filter(r => r.totals.total),
+      ratings: ordered.filter(r => r.ratingBefore != null || r.ratingAfter != null)
+        .map(r => ({ matchId: r.matchId, at: r.at, before: r.ratingBefore, after: r.ratingAfter })),
+    };
+  }
+  return { page, read, save, career };
 }

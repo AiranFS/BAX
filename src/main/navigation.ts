@@ -1,11 +1,12 @@
 // 主窗口里的页面、所选记录和玩家战报预览共用一个回退栈。
 import { computed, shallowRef } from "vue";
+import type { CareerView } from "./career/model";
 import type { StudyFilter } from "../shared/bindings/StudyFilter";
 import { activeFilters } from "./study/filters";
 import type { Team } from "../shared/bindings/Team";
 
-export type Tab = "match" | "history" | "replay" | "players" | "reminders" | "settings";
-export const tabs: Tab[] = ["match", "history", "replay", "players", "reminders", "settings"];
+export type Tab = "match" | "career" | "history" | "replay" | "players" | "reminders" | "settings";
+export const tabs: Tab[] = ["match", "career", "history", "replay", "players", "reminders", "settings"];
 type Source = "local" | "batrace";
 type PlayerScope = { id: number; name: string };
 type Preview = { id: number; map: string | null };
@@ -17,6 +18,7 @@ type Page = {
   tab: Tab; source: Source; player: number | null; preview: Preview | null;
   match: number | null; scope: PlayerScope | null; filter: Partial<StudyFilter>;
   historyLimit: number; historyScroll: number; direct: boolean;
+  career: CareerView;
   replay: ReplayTarget | null;
 };
 
@@ -27,10 +29,12 @@ function requestedId(key: string) {
 }
 
 export const historyPageSize = 100;
+export const careerPageSize = 20;
 const replayId = requestedId("replay");
 const page = shallowRef<Page>({
   tab: tabs.find(t => t === params.get("tab")) ?? "match", source: "local", player: requestedId("player"),
   preview: null, match: requestedId("match"), scope: null, filter: {}, historyLimit: historyPageSize, historyScroll: 0, direct: requestedId("match") != null,
+  career: { accountId: null, days: 30, group: "maps", limit: careerPageSize, scroll: 0 },
   replay: replayId == null ? null : { id: replayId, observer: requestedId("observer") },
 });
 const visits = shallowRef<Page[]>([]);
@@ -39,6 +43,10 @@ export const currentTab = computed(() => page.value.tab);
 export const selectedPlayer = computed(() => page.value.player);
 export const playerSource = computed(() => page.value.source);
 export const playerPreview = computed(() => page.value.preview);
+export const careerView = computed({
+  get: () => page.value.career,
+  set: (career: CareerView) => { page.value = { ...page.value, career }; },
+});
 export const historyFilter = computed(() => page.value.filter);
 // 独立查看允许未索引的比赛；openStudyHistory 指定的比赛仍须满足其范围。
 export const directMatch = computed(() => page.value.direct);
@@ -106,6 +114,10 @@ export function openMatch(id: number) {
 }
 export function openReplay(replay: ReplayTarget) {
   visit({ tab: "replay", replay, preview: null });
+}
+export function openCareer(accountId: number) {
+  const view = careerView.value;
+  visit({ tab: "career", career: view.accountId === accountId ? view : { ...view, accountId, scroll: 0 } });
 }
 export function openPlayer(player: number, source: Source = "local") {
   visit({ tab: "players", source, player, preview: null });

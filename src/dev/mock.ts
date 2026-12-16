@@ -310,6 +310,13 @@ export function installMock(options: { locked?: boolean; collapsed?: boolean; pl
     fixtureSnapshot.archive = { pending: 0, lastArchived: null, seq: 0, recentReports: [], reportSeq: 0, contextSeq: 0, resetSeq: 0, playerRevisions: {} };
     fixtureSnapshot.alert = null;
   }
+  // 让个人战绩和下钻战报共用分散在不同本地日期的虚构样本。
+  if (params.get("tab") === "career") {
+    for (const [i, match] of fixtureMatches.entries()) {
+      const at = new Date(match.at);
+      match.at = at.setDate(at.getDate() - Math.max(0, i - 4));
+    }
+  }
   const study = createStudyDemo(params, id => replayFiles.has(id) || params.has("localReplay") && !!fixtureReport(id));
   const previewLogDir = fixtureSnapshot.log.dir;
   if (params.has("missingLog")) {
@@ -731,6 +738,7 @@ export function installMock(options: { locked?: boolean; collapsed?: boolean; pl
         return { ...detail, firstSeenAt: null, lastSeenAt: null, logName: null,
           fetchedAt: at ?? null, profile: at == null ? null : detail.profile };
       }
+      case "career_summary": return study.career((args as { filter: Partial<StudyFilter> }).filter);
       case "study_page": {
         const { filter, limit, offset } = args as { filter: Partial<StudyFilter>; limit: number; offset: number };
         return study.page(filter, limit, offset);
