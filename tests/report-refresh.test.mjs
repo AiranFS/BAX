@@ -353,7 +353,7 @@ for (const [parent, target] of [['HistoryPanel', 'scope'], ['CareerPanel', 'scop
       const totals = { total: total.value };
       const fields = { tr: i18n.tr, StudyExport: child, page: { filter, ...totals, totals },
         summary: { filter, totals }, totals, view: { accountId: 777 }, accounts: [], periods: [],
-        criteria: [], rows: [], historyFilter: filter, StudyFilters: {}, StudySummary: {}, HistoryLogToolbar: {} };
+        criteria: [], rows: [], historyFilter: filter, StudyFilters: {}, HistoryLogToolbar: {} };
       return getExport(exports.render(fields, [], {}, fields)) ?? null;
     } });
     app.mount({});
@@ -1076,7 +1076,11 @@ test('report opens with both teams and drill-down preserves the owner for shares
     assert.equal(state.performance.delta,20);
     assert.deepEqual([...state.performance.radar.combat],[1500,null,0,200]);
     assert.equal(state.performance.radar.preferences[3],100);
-    state.focusId = 2;
+    state.inspectPlayer(1);
+    assert.ok(state.focusPlayer == null);
+    assert.equal(state.performance, null);
+    state.inspectPlayer(1);
+    state.inspectPlayer(2);
     assert.equal(state.performance.tone,'loss');
     assert.equal(state.personalRadar.combat[0],1500);
     row.value = {...row.value, matchId:772};

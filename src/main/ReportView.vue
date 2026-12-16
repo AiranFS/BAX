@@ -200,7 +200,7 @@ const focusPlayer = computed(() => participants.value.find(p => p.id === focusId
 const performance = computed(() => focusPlayer.value && view.value ? matchPerformance(focusPlayer.value, view.value) : null);
 const performancePanel = ref<HTMLElement>();
 function inspectPlayer(id: number) {
-  focusId.value = id;
+  focusId.value = focusId.value === id ? null : id;
   performancePanel.value?.scrollIntoView({ block: "nearest" });
 }
 
@@ -456,7 +456,7 @@ function pendingText(row: StudyRow | null | undefined): string {
                           <span aria-hidden="true">{{ replayExpanded.has(p.id) ? '▾' : '▸' }}</span>
                         </button>
                         <button type="button" class="choose-player" :aria-pressed="p.id === focusPlayer?.id"
-                          :title="tr('查看{0}的本场表现', name(p))" :aria-label="tr('查看{0}的本场表现', name(p))"
+                          :title="p.id === focusPlayer?.id ? tr('返回双方表现') : tr('查看{0}的本场表现', name(p))" :aria-label="tr('查看{0}的本场表现', name(p))"
                           @click.stop="inspectPlayer(p.id)">
                           <span class="swatch" :style="{background:playerColor(p.id)}" aria-hidden="true" />
                         </button>
@@ -648,7 +648,7 @@ function pendingText(row: StudyRow | null | undefined): string {
 .team-stats .score-row.self { background:color-mix(in srgb,var(--bax-accent) 9%,transparent); }
 .score-row, .replay-extra summary { cursor: pointer; }
 .team-stats .disclose { flex: none; padding: 0; min-width: 24px; min-height: 24px; border: 0; background: transparent; color: var(--bax-accent-text); }
-.score-row:hover { background: var(--bax-surface); }
+.score-row:is(:hover, :focus-within) > th { background: var(--bax-row-hover); }
 .curve-switches {display:flex;flex-wrap:wrap;gap:4px 10px;}
 .curve-switches button {display:inline-flex;align-items:center;gap:6px;background:transparent;color:var(--bax-fg);padding:4px;border:0;}
 .curve-switches button[aria-pressed="false"] {color:var(--bax-muted);text-decoration:line-through;}

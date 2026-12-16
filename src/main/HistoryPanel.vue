@@ -20,7 +20,6 @@ import JournalControls from "./study/JournalControls.vue";
 import StudyFilters from "./study/StudyFilters.vue";
 import StudyExport from "./study/StudyExport.vue";
 import { canShareReport } from "./study/share";
-import StudySummary from "./study/StudySummary.vue";
 
 // 战后分析带着图表库，打开这一页时才加载
 const ReportView = defineAsyncComponent(() => import("./ReportView.vue"));
@@ -234,7 +233,7 @@ function reportTitle(row: StudyRow): string | undefined {
       </div>
       <StudyFilters ref="filters" :filter="historyFilter" :facets="page?.facets" @apply="openStudyHistory" />
       <div v-if="page" class="summary">
-        <StudySummary :totals="page.totals" />
+        <strong class="num">{{ tr("{0} 场", page.totals.total) }}</strong>
         <StudyExport :scope="page" :disabled="loading || !!failure" />
         <button v-if="rows.length" class="toggle-list" type="button" :aria-expanded="expanded" aria-controls="history-rows"
           @click="expanded = !expanded">{{ expanded ? tr("收起比赛") : tr("选择比赛") }}</button>
@@ -344,7 +343,8 @@ function reportTitle(row: StudyRow): string | undefined {
 .criteria { flex: 1 1 5em; min-width: 0; text-align: left; }
 .scope { min-width: 0; }
 .clear { color: var(--bax-muted); background: transparent; border-color: transparent; }
-.summary { justify-content: space-between; gap: 8px; align-items: baseline; }
+.summary { gap: 8px; align-items: baseline; }
+.summary strong { margin-inline-end: auto; }
 .toggle-list { display: none; }
 .results { overflow-y: auto; overscroll-behavior: contain; min-height: 4em; border-top: 1px solid var(--bax-border); padding-top: 4px; }
 .error { overflow-wrap: anywhere; }
