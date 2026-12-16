@@ -6,7 +6,7 @@ use bax_core::MatchId;
 pub(crate) use lifetimes::UnitLifetimes;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_with::{DisplayFromStr, PickFirst, serde_as};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -511,14 +511,13 @@ fn filename(id: MatchId) -> String {
 
 #[derive(Debug, PartialEq, Eq)]
 struct VerifiedFile {
-    path: PathBuf,
     id: MatchId,
     bytes: u64,
     modified: SystemTime,
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct ReplayAvailability(Mutex<VecDeque<VerifiedFile>>);
+pub(crate) struct ReplayAvailability(Mutex<BTreeMap<PathBuf, VerifiedFile>>);
 
 impl ReplayAvailability {
     pub(crate) fn has_local(&self, cache: &Path, game: Option<&Path>, id: MatchId) -> bool {
@@ -559,6 +558,13 @@ impl ReplayAvailability {
                         }
                     }
                 }
+                // 顺序筛选大目录时固定长度的 FIFO 会反复逐出下一批要读的文件。
+                // 复用本次目录清单清理已消失的文件，缓存仅保存校验戳。
+                self.0.lock().expect("replay index").retain(|path, stamp| {
+                    files
+                        .get(&stamp.id)
+                        .is_some_and(|paths| paths.contains(path))
+                });
                 files
             });
             files
@@ -571,25 +577,22 @@ impl ReplayAvailability {
         let file = File::open(path).map_err(|e| e.to_string())?;
         let metadata = file.metadata().map_err(|e| e.to_string())?;
         let stamp = metadata.modified().ok().map(|modified| VerifiedFile {
-            path: path.to_owned(),
             id,
             bytes: metadata.len(),
             modified,
         });
         if let Some(stamp) = &stamp
-            && self.0.lock().expect("replay index").contains(stamp)
+            && self.0.lock().expect("replay index").get(path) == Some(stamp)
         {
             return Ok(());
         }
         // Check the same model invariants as the detail view, without building the kill lists.
         verify_model(file, id)?;
         if let Some(stamp) = stamp {
-            let mut files = self.0.lock().expect("replay index");
-            files.retain(|old| old.path != stamp.path);
-            if files.len() == 256 {
-                files.pop_front();
-            }
-            files.push_back(stamp);
+            self.0
+                .lock()
+                .expect("replay index")
+                .insert(path.to_owned(), stamp);
         }
         Ok(())
     }
@@ -839,6 +842,23 @@ mod tests {
 
     fn fixture(path: &Path, id: MatchId, version: u32) {
         fixture_with_stream(path, id, version, &[]);
+    }
+
+    #[test]
+    fn availability_retains_large_batches_and_prunes_deleted_replays() {
+        let dir = tempfile::tempdir().expect("temp");
+        let index = ReplayAvailability::default();
+        for n in 1..=300 {
+            let id = MatchId(n);
+            fixture(&dir.path().join(filename(id)), id, 1);
+        }
+        let batch = index.batch(dir.path(), None);
+        assert!((1..=300).all(|n| batch(MatchId(n))));
+        assert_eq!(index.0.lock().expect("index").len(), 300);
+        fs::remove_file(dir.path().join(filename(MatchId(1)))).expect("remove replay");
+        let next = index.batch(dir.path(), None);
+        assert!(!next(MatchId(1)));
+        assert_eq!(index.0.lock().expect("index").len(), 299);
     }
 
     #[test]

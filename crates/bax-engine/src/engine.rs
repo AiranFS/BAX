@@ -1003,6 +1003,7 @@ impl Engine {
             let index = study
                 .load(&filter)
                 .map_err(|e| CommandError::Rejected(e.to_string()))?;
+            drop(study);
             let game = crate::replay::game_dir();
             let probe = replay.batch(&cache, game.as_deref());
             Ok(query(&index, &filter, &probe))
@@ -1481,6 +1482,26 @@ mod tests {
         engine.shutdown().await;
         background.expect("background task completed");
         foreground.expect("首屏查询被后台统计阻塞");
+    }
+
+    #[tokio::test]
+    async fn study_query_releases_reader_before_processing_snapshot() {
+        let dir = tempfile::tempdir().expect("temp");
+        let mut config = EngineConfig::new(dir.path());
+        config.log_dir = Some(dir.path().into());
+        let engine = Engine::start(config, Arc::new(crate::SystemClock)).expect("engine");
+        let reader = Arc::clone(&engine.study);
+        let available = engine
+            .read_study(StudyFilter::default(), move |_, _, _| {
+                reader.try_lock().is_ok()
+            })
+            .await
+            .expect("snapshot");
+        engine.shutdown().await;
+        assert!(
+            available,
+            "a slow replay filter must not block a second study read"
+        );
     }
 
     #[test]
