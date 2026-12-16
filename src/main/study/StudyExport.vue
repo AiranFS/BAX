@@ -1,19 +1,15 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { MessageError } from "../../i18n";
 import { locale, tr } from "../../i18n/vue";
-import { normalizeSkin, skins, type SkinId } from "../../shared/skins";
 import { useRadarBaselines } from "../../shared/settings";
-import type { StrengthRating } from "../../shared/bindings/StrengthRating";
 import type { RadarValues } from "../career/performance";
-import ridge from "../../shared/skins/thermal-ridge.webp";
-import orbit from "../../shared/skins/briefing-orbit.webp";
-import lake from "../../shared/skins/signal-lake.jpg";
 import { commands, useSnapshot } from "../../shared/engine";
 import type { StudyRow } from "../../shared/bindings/StudyRow";
 import type { CareerSummary } from "../../shared/bindings/CareerSummary";
 import { exportCsv, type ExportScope } from "./export";
-import { careerCard, drawCard, reportCard } from "./share";
+import { localDay } from "./filters";
+import { careerCard, drawCard, reportCard, shareFilter } from "./share";
 import { saveLocal, type SaveResult } from "./save";
 
 const props = defineProps<{
@@ -21,14 +17,12 @@ const props = defineProps<{
   career?: CareerSummary;
   row?: StudyRow;
   disabled?: boolean;
-  strength?: StrengthRating | null;
   radar?: RadarValues;
-  elo?: number | null;
 }>();
 const baselines = useRadarBaselines(useSnapshot());
-const theme = ref<SkinId>();
+const from = ref("");
+const to = ref("");
 const rendering = ref(false);
-const backgrounds: Partial<Record<SkinId, string>> = { thermal: ridge, briefing: orbit, "signal-frame": lake };
 const dialog = ref<HTMLDialogElement>();
 const canvas = ref<HTMLCanvasElement>();
 const title = computed(() => props.scope ? tr("导出 CSV") : props.career ? tr("分享战绩") : tr("分享战报"));
@@ -57,27 +51,40 @@ watch([context, locale], close);
 onBeforeUnmount(close);
 
 async function preview() {
-  if (total.value === 0) return;
   previewTotal.value = total.value;
   error.value = "";
   result.value = undefined;
   description.value = "";
-  if (props.scope || !theme.value) return;
+  if (props.scope) return;
   const current = ++revision;
   rendering.value = true;
   try {
-    const card = props.career ? careerCard(props.career) : reportCard(props.row ?? null);
+    let summary: CareerSummary | undefined;
+    if (props.career) {
+      await nextTick();
+      if (current !== revision) return;
+      const { accountId } = props.career.filter;
+      if (accountId == null) throw Error();
+      const filter = shareFilter(accountId, from.value, to.value);
+      if (!filter || dialog.value?.querySelector("input:invalid")) {
+        error.value = tr("请填写完整日期，且结束日期不得早于开始日期。");
+        return;
+      }
+      summary = await commands.careerSummary(filter);
+      if (current !== revision) return;
+      if (summary.filter.accountId !== accountId) throw Error();
+      if (!summary.totals.total) {
+        error.value = tr("没有找到符合条件的对局。");
+        return;
+      }
+    }
+    const card = summary ? careerCard(summary) : reportCard(props.row ?? null);
     if (!card || !canvas.value) throw Error();
-    const skin = theme.value;
-    const src = backgrounds[skin];
-    const image = src ? new Image() : undefined;
-    if (image && src) image.src = src;
-    const { strength, radar, elo } = props;
-    const font = skin === "orbital" ? "Archivo Variable" : "Inter Variable";
-    await Promise.all([image?.decode(), document.fonts.load(`700 36px "${font}"`)]);
+    const radar = summary ? summary.radar : props.radar;
+    await document.fonts.load('700 36px "Inter Variable"');
     if (current !== revision) return;
-    drawCard(canvas.value, card, skin, { image, strength, radar, elo, baselines: baselines.value });
-    description.value = [card.heading, card.period, card.title, card.summary, card.result, card.detail,
+    drawCard(canvas.value, card, { radar, baselines: baselines.value });
+    description.value = [card.heading, tr("作战效能"), tr("单位偏好"), tr("ELO 走势"), card.before, card.after, card.period, card.title, card.summary, card.result, card.detail,
       ...card.metrics.map(m => m.label + " " + m.value + (m.samples == null ? "" : " (" + m.samples + ")")),
       card.footer].join(" · ");
   } catch {
@@ -89,7 +96,9 @@ async function preview() {
 
 function show() {
   if (props.disabled || total.value === 0) return;
-  if (!props.scope) theme.value = normalizeSkin(document.documentElement.dataset.skin);
+  const filter = props.career?.filter;
+  from.value = filter?.from == null ? "" : localDay(filter.from);
+  to.value = filter?.to == null ? "" : localDay(filter.to - 1);
   preview();
   dialog.value?.showModal();
 }
@@ -136,16 +145,17 @@ async function save() {
       <p class="hint">{{ tr("包含对局 ID 和比赛数据，已省略玩家身份、标签与手记。") }}</p>
     </template>
     <template v-else>
-      <div class="themes" role="group" :aria-label="tr('分享样式')">
-        <button v-for="skin in skins" :key="skin.id" type="button" :disabled="working"
-          :aria-pressed="theme === skin.id" @click="theme = skin.id; preview()">{{ skin.name }}</button>
+      <div v-if="career" class="dates">
+        <label>{{ tr("开始日期") }} <input v-model="from" :disabled="working" type="date" @input="preview" /></label>
+        <label>{{ tr("结束日期") }} <input v-model="to" :disabled="working" type="date" @input="preview" /></label>
+        <button type="button" :disabled="working" @click="from = to = ''; preview()">{{ tr("全部时间") }}</button>
       </div>
       <canvas v-show="description || rendering" ref="canvas" width="1200" height="720" role="img"
         :aria-busy="rendering" :aria-label="description" :class="{ rendering }" />
     </template>
     <div v-if="previewTotal !== total && !working" class="row hint" role="status">
       {{ scope ? tr("筛选结果已更新，请核对场次。") : tr("场次已变化，保存时仍以预览图为准。") }}
-      <button v-if="!scope" type="button" :disabled="total === 0" @click="preview">{{ tr("更新预览") }}</button>
+      <button v-if="!scope" type="button" @click="preview">{{ tr("更新预览") }}</button>
     </div>
     <footer class="row">
       <span v-if="error" class="error" role="alert">{{ error }}</span>
@@ -154,7 +164,7 @@ async function save() {
           : result === "cancelled" ? tr("未选择保存位置") : "" }}
       </span>
       <button type="button" @click="close">{{ tr("关闭") }}</button>
-      <button v-if="!scope && !description && !rendering" type="button" :disabled="total === 0" @click="preview">{{ tr("重试") }}</button>
+      <button v-if="!scope && !description && !rendering" type="button" @click="preview">{{ tr("重试") }}</button>
       <button v-else class="primary" type="button" :disabled="working || rendering || scope?.total === 0" @click="save">
         {{ scope ? tr("保存 CSV") : tr("保存 PNG") }}
       </button>
@@ -175,9 +185,8 @@ dialog {
 dialog.image { width: min(94vw, 140vh, 840px); }
 dialog::backdrop { background: #080c12bf; }
 header { justify-content: space-between; margin-bottom: .8em; }
-.themes { display: flex; flex-wrap: wrap; gap: .4em; margin-bottom: .7em; }
-.themes button { flex: 1 auto; }
-.themes [aria-pressed="true"] { color: var(--bax-accent-text); border-color: currentColor; }
+.dates { display: flex; flex-wrap: wrap; gap: .8em; margin-bottom: .7em; align-items: center; }
+.dates label { display: flex; gap: .4em; align-items: center; }
 .rendering { visibility: hidden; }
 canvas { display: block; width: 100%; max-height: calc(90vh - 12em); object-fit: contain; }
 p { margin: .5em 0; }

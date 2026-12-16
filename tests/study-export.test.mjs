@@ -210,32 +210,36 @@ test('desktop save passes a format and payload only, and distinguishes cancellat
   }
 });
 
-test('both anonymous poster types draw all six distinct layouts at export size, including sparse data', () => {
+test('share dates include the final local day and retain the resolved ranked account', () => {
+  const { shareFilter } = share();
+  assert.deepEqual(shareFilter(202, '2026-03-08', '2026-03-08'), {
+    accountId: 202, personal: true, mode: 'ranked', from: +new Date(2026, 2, 8), to: +new Date(2026, 2, 9),
+  });
+  assert.deepEqual(shareFilter(202, '', ''), { accountId: 202, personal: true, mode: 'ranked' });
+  assert.equal(shareFilter(202, '', '2026-03-08'), null);
+  assert.equal(shareFilter(202, '2026-03-09', '2026-03-08'), null);
+});
+
+test('the anonymous poster uses two radars and integer ELO for both scopes', () => {
   const { careerCard, reportCard, drawCard } = share();
-  const { skins } = loadTs('../src/shared/skins.ts');
   const summary = demo.career({ accountId: 202 });
-  summary.ratings = [{ matchId: 8999557, before: 2100, after: 2111, at: 123 }];
+  summary.ratings = [{ matchId: 8999557, before: 2100.2, after: 2110.9, at: 123 }];
   const career = careerCard(summary);
-  assert.deepEqual(career.trend, [2100, 2111]);
-  const match = reportCard({ ...row, ratingAfter: null, ratingBefore: 2100 });
-  assert.equal(match.after, null);
-  for (const card of [career, match]) {
-    const layouts = new Set();
-    for (const { id } of skins) {
-      const texts = [];
-      const context = new Proxy({
-        fillText: (...args) => texts.push(args),
-        createLinearGradient: () => ({ addColorStop() {} }),
-      }, { get: (o, k) => o[k] ?? (() => {}) });
-      const canvas = { getContext: () => context };
-      drawCard(canvas, card, id);
-      assert.deepEqual([canvas.width, canvas.height], [1200, 720]);
-      const output = JSON.stringify(texts);
-      assert.doesNotMatch(output, /8999557|707123|Secret|Sensitive|Private|Starling|undefined|NaN|Infinity/);
-      assert.ok(texts.some(([s]) => s === 'BAX'));
-      assert.ok(output.includes(card.result));
-      layouts.add(output);
-    }
-    assert.equal(layouts.size, 6);
+  const match = reportCard({ ...row, ratingAfter: 2110.9, ratingBefore: 2100.2, ratingDelta: 10.7 });
+  const sparse = reportCard({ ...row, ratingAfter: null, ratingBefore: 2100.2 });
+  for (const card of [career, match, sparse]) {
+    const texts = [];
+    const context = new Proxy({
+      fillText: text => texts.push(text),
+      createLinearGradient: () => ({ addColorStop() {} }),
+    }, { get: (o, k) => o[k] ?? (() => {}) });
+    const canvas = { getContext: () => context };
+    drawCard(canvas, card, { radar: card === sparse ? undefined : summary.radar });
+    assert.deepEqual([canvas.width, canvas.height], [1200, 720]);
+    const output = texts.join(' ').replaceAll(',', '');
+    assert.doesNotMatch(output, /8999557|707123|Secret|Sensitive|Private|Starling|undefined|NaN|Infinity|2100[.]2|2110[.]9/);
+    for (const label of ['BAX', '作战效能', '单位偏好', card.result, '2100']) assert.ok(output.includes(label), label);
+    if (card !== sparse) assert.match(output, /2111/);
+    if (!card.match) assert.match(output, /ELO 走势/);
   }
 });
