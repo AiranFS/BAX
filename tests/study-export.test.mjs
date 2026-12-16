@@ -208,3 +208,33 @@ test('desktop save passes a format and payload only, and distinguishes cancellat
     delete globalThis.window;
   }
 });
+
+test('both anonymous poster types draw all six distinct layouts at export size, including sparse data', () => {
+  const { careerCard, reportCard, drawCard } = share();
+  const { skins } = loadTs('../src/shared/skins.ts');
+  const summary = demo.career({ accountId: 202 });
+  summary.ratings = [{ matchId: 8999557, before: 2100, after: 2111, at: 123 }];
+  const career = careerCard(summary);
+  assert.deepEqual(career.trend, [2100, 2111]);
+  const match = reportCard({ ...row, ratingAfter: null, ratingBefore: 2100 });
+  assert.equal(match.after, null);
+  for (const card of [career, match]) {
+    const layouts = new Set();
+    for (const { id } of skins) {
+      const texts = [];
+      const context = new Proxy({
+        fillText: (...args) => texts.push(args),
+        createLinearGradient: () => ({ addColorStop() {} }),
+      }, { get: (o, k) => o[k] ?? (() => {}) });
+      const canvas = { getContext: () => context };
+      drawCard(canvas, card, id);
+      assert.deepEqual([canvas.width, canvas.height], [1200, 720]);
+      const output = JSON.stringify(texts);
+      assert.doesNotMatch(output, /8999557|707123|Secret|Sensitive|Private|Starling|undefined|NaN|Infinity/);
+      assert.ok(texts.some(([s]) => s === 'BAX'));
+      assert.ok(output.includes(card.result));
+      layouts.add(output);
+    }
+    assert.equal(layouts.size, 6);
+  }
+});

@@ -2,7 +2,14 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { MessageError } from "../../i18n";
 import { locale, tr } from "../../i18n/vue";
-import { commands } from "../../shared/engine";
+import { normalizeSkin, skins, type SkinId } from "../../shared/skins";
+import { useRadarBaselines } from "../../shared/settings";
+import type { StrengthRating } from "../../shared/bindings/StrengthRating";
+import type { RadarValues } from "../career/performance";
+import ridge from "../../shared/skins/thermal-ridge.webp";
+import orbit from "../../shared/skins/briefing-orbit.webp";
+import lake from "../../shared/skins/signal-lake.jpg";
+import { commands, useSnapshot } from "../../shared/engine";
 import type { StudyRow } from "../../shared/bindings/StudyRow";
 import type { CareerSummary } from "../../shared/bindings/CareerSummary";
 import { exportCsv, type ExportScope } from "./export";
@@ -14,7 +21,14 @@ const props = defineProps<{
   career?: CareerSummary;
   row?: StudyRow;
   disabled?: boolean;
+  strength?: StrengthRating | null;
+  radar?: RadarValues;
+  elo?: number | null;
 }>();
+const baselines = useRadarBaselines(useSnapshot());
+const theme = ref<SkinId>();
+const rendering = ref(false);
+const backgrounds: Partial<Record<SkinId, string>> = { thermal: ridge, briefing: orbit, "signal-frame": lake };
 const dialog = ref<HTMLDialogElement>();
 const canvas = ref<HTMLCanvasElement>();
 const title = computed(() => props.scope ? tr("导出 CSV") : props.career ? tr("分享战绩") : tr("分享战报"));
@@ -28,6 +42,7 @@ let revision = 0;
 
 function close() {
   ++revision;
+  rendering.value = false;
   dialog.value?.close();
   working.value = false;
   error.value = "";
@@ -41,33 +56,46 @@ const context = computed(() => JSON.stringify(props.row
 watch([context, locale], close);
 onBeforeUnmount(close);
 
-function preview() {
+async function preview() {
   if (total.value === 0) return;
   previewTotal.value = total.value;
   error.value = "";
   result.value = undefined;
   description.value = "";
-  if (props.scope) return;
+  if (props.scope || !theme.value) return;
+  const current = ++revision;
+  rendering.value = true;
   try {
     const card = props.career ? careerCard(props.career) : reportCard(props.row ?? null);
     if (!card || !canvas.value) throw Error();
-    drawCard(canvas.value, card);
+    const skin = theme.value;
+    const src = backgrounds[skin];
+    const image = src ? new Image() : undefined;
+    if (image && src) image.src = src;
+    const { strength, radar, elo } = props;
+    const font = skin === "orbital" ? "Archivo Variable" : "Inter Variable";
+    await Promise.all([image?.decode(), document.fonts.load(`700 36px "${font}"`)]);
+    if (current !== revision) return;
+    drawCard(canvas.value, card, skin, { image, strength, radar, elo, baselines: baselines.value });
     description.value = [card.heading, card.period, card.title, card.summary, card.result, card.detail,
       ...card.metrics.map(m => m.label + " " + m.value + (m.samples == null ? "" : " (" + m.samples + ")")),
       card.footer].join(" · ");
   } catch {
-    error.value = tr("图片生成失败，请重试。");
+    if (current === revision) error.value = tr("图片生成失败，请重试。");
+  } finally {
+    if (current === revision) rendering.value = false;
   }
 }
 
 function show() {
   if (props.disabled || total.value === 0) return;
+  theme.value = normalizeSkin(document.documentElement.dataset.skin);
   preview();
   dialog.value?.showModal();
 }
 
 async function save() {
-  if (working.value || !dialog.value?.open || props.scope?.total === 0) return;
+  if (working.value || rendering.value || (!props.scope && !description.value) || !dialog.value?.open || props.scope?.total === 0) return;
   if (props.scope) previewTotal.value = props.scope.total;
   const current = ++revision;
   working.value = true;
@@ -107,7 +135,14 @@ async function save() {
       <p role="status">{{ scope.total ? tr("导出全部筛选结果，共 {0} 场。", scope.total) : tr("没有找到符合条件的对局。") }}</p>
       <p class="hint">{{ tr("包含对局 ID 和比赛数据，已省略玩家身份、标签与手记。") }}</p>
     </template>
-    <canvas v-else v-show="description" ref="canvas" role="img" :aria-label="description" />
+    <template v-else>
+      <div class="themes" role="group" :aria-label="tr('分享样式')">
+        <button v-for="skin in skins" :key="skin.id" type="button" :disabled="working"
+          :aria-pressed="theme === skin.id" @click="theme = skin.id; preview()">{{ skin.name }}</button>
+      </div>
+      <canvas v-show="description || rendering" ref="canvas" width="1200" height="720" role="img"
+        :aria-busy="rendering" :aria-label="description" :class="{ rendering }" />
+    </template>
     <div v-if="previewTotal !== total && !working" class="row hint" role="status">
       {{ scope ? tr("筛选结果已更新，请核对场次。") : tr("场次已变化，保存时仍以预览图为准。") }}
       <button v-if="!scope" type="button" :disabled="total === 0" @click="preview">{{ tr("更新预览") }}</button>
@@ -119,8 +154,8 @@ async function save() {
           : result === "cancelled" ? tr("未选择保存位置") : "" }}
       </span>
       <button type="button" @click="close">{{ tr("关闭") }}</button>
-      <button v-if="!scope && !description" type="button" :disabled="total === 0" @click="preview">{{ tr("重试") }}</button>
-      <button v-else class="primary" type="button" :disabled="working || scope?.total === 0" @click="save">
+      <button v-if="!scope && !description && !rendering" type="button" :disabled="total === 0" @click="preview">{{ tr("重试") }}</button>
+      <button v-else class="primary" type="button" :disabled="working || rendering || scope?.total === 0" @click="save">
         {{ scope ? tr("保存 CSV") : tr("保存 PNG") }}
       </button>
     </footer>
@@ -140,7 +175,11 @@ dialog {
 dialog.image { width: min(94vw, 140vh, 840px); }
 dialog::backdrop { background: #080c12bf; }
 header { justify-content: space-between; margin-bottom: .8em; }
-canvas { display: block; width: 100%; max-height: calc(90vh - 9em); object-fit: contain; }
+.themes { display: flex; flex-wrap: wrap; gap: .4em; margin-bottom: .7em; }
+.themes button { flex: 1 auto; }
+.themes [aria-pressed="true"] { color: var(--bax-accent-text); border-color: currentColor; }
+.rendering { visibility: hidden; }
+canvas { display: block; width: 100%; max-height: calc(90vh - 12em); object-fit: contain; }
 p { margin: .5em 0; }
 footer { margin-top: 1em; justify-content: flex-end; }
 footer span { flex: 1 1 8em; overflow-wrap: anywhere; }
