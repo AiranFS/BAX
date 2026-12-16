@@ -3,6 +3,7 @@
 mod aggregate;
 mod model;
 mod query;
+mod queue;
 #[cfg(test)]
 mod tests;
 
@@ -118,6 +119,7 @@ impl Record {
                 rating_after: g.rating_after.filter(|v| ranked && v.is_finite()),
                 rating_delta: g.rating_delta.filter(|v| ranked && v.is_finite()),
                 performance: g.performance,
+                detected_queue: QueueMode::Unknown,
                 journal: g.journal,
             },
             members: g.members,
@@ -186,6 +188,12 @@ impl StudyReader {
             cache: StudyCache::default(),
         })
     }
+    pub(crate) fn set_log_dir(&mut self, dir: Option<std::path::PathBuf>) {
+        if self.cache.queues.dir != dir {
+            self.cache = StudyCache::default();
+            self.cache.queues.dir = dir;
+        }
+    }
     pub(crate) fn load(&mut self, filter: &StudyFilter) -> bax_store::Result<Arc<StudyIndex>> {
         self.cache.load(&self.db, filter)
     }
@@ -210,11 +218,14 @@ impl StudyViews {
 }
 
 #[derive(Default, Debug)]
-struct StudyCache(Option<StudyViews>);
+struct StudyCache {
+    views: Option<StudyViews>,
+    queues: queue::QueueIndex,
+}
 impl StudyCache {
     fn load(&mut self, db: &Store, f: &StudyFilter) -> bax_store::Result<Arc<StudyIndex>> {
         let revision = db.study_revision()?;
-        if let Some(old) = &self.0
+        if let Some(old) = &self.views
             && old.revision == revision
             && old.history.account
                 == f.account_id
@@ -222,14 +233,15 @@ impl StudyCache {
         {
             return Ok(old.get(f));
         }
-        let snapshot = db.study_refresh(f.account_id, self.0.as_ref().and_then(|c| c.cursor))?;
+        let snapshot =
+            db.study_refresh(f.account_id, self.views.as_ref().and_then(|c| c.cursor))?;
         let accounts: Vec<_> = snapshot
             .accounts
             .into_iter()
             .map(|(id, name)| StudyAccount { id, name })
             .collect();
         let mut records = Vec::new();
-        if let (Some(old), Some(changed)) = (&mut self.0, &snapshot.changed) {
+        if let (Some(old), Some(changed)) = (&mut self.views, &snapshot.changed) {
             if changed.is_empty() && old.history.facets.accounts == accounts {
                 old.revision = revision;
                 return Ok(old.get(f));
@@ -242,8 +254,13 @@ impl StudyCache {
                     .cloned(),
             );
         }
+        // 每次刷新最多读取 64 MiB，优先最近的比赛，已索引文件复用。
+        self.queues.budget = 64 * 1024 * 1024;
         for game in snapshot.games {
-            records.push(Arc::new(Record::from_game(game)?));
+            let detected = self.queues.detect(db, &game);
+            let mut record = Record::from_game(game)?;
+            record.row.detected_queue = detected;
+            records.push(Arc::new(record));
         }
         if snapshot.changed.is_some() {
             // 与 SQLite 的 played DESC, id DESC 保持同序（未知时间最后）。
@@ -268,7 +285,7 @@ impl StudyCache {
             personal: Arc::new(StudyIndex::new(true, account, accounts, mine)),
         };
         let index = views.get(f);
-        self.0 = Some(views);
+        self.views = Some(views);
         Ok(index)
     }
 }

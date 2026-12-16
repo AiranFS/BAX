@@ -23,7 +23,7 @@ SELECT g.id, COALESCE(r.start_time,m.start_at,m.discovered_at) AS played,
        r.fetched_at, EXISTS (SELECT 1 FROM cancelled_matches WHERE id=g.id), q.attempts,q.next_at,q.last_error,
        r.winner,COALESCE(b.is_draw,0),i.unit_ids,i.rating_before,i.rating_after,i.rating_delta,
        i.kills,i.losses,i.objectives,i.supplied_allies,i.destruction_score,i.loss_score,i.spawned_score,
-       j.body,m.self_team,i.model_values
+       j.body,m.self_team,i.model_values,m.self_id IS NOT NULL
 FROM ids g
 LEFT JOIN matches m ON m.id=g.id
 LEFT JOIN match_reports r ON r.match_id=g.id

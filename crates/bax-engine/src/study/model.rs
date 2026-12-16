@@ -134,6 +134,7 @@ pub struct StudyRow {
     pub rating_after: Option<f64>,
     pub rating_delta: Option<f64>,
     pub performance: Option<FightPerformance>,
+    pub detected_queue: QueueMode,
     pub journal: MatchJournal,
 }
 

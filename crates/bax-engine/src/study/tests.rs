@@ -993,3 +993,51 @@ fn career_radar_includes_remote_performance_without_deployment() -> bax_store::R
     );
     Ok(())
 }
+
+#[test]
+fn study_queue_tracks_search_lobby_and_respects_journal() -> bax_store::Result<()> {
+    let mut db = Store::open_in_memory()?;
+    let dir = tempfile::tempdir().expect("temp");
+    let path = dir.path().join("Gamelog__test.log");
+    let mut log = String::new();
+    for (id, member) in [(1, 42), (2, 42), (3, 53), (4, 42), (5, 42), (6, 42)] {
+        local(&mut db, id, Some(31), Team::Alpha)?;
+        db.set_setting(&format!("log.matchFiles.{id}"), &[&path])?;
+        if id != 4 {
+            log.push_str("Log: [LOBBY] Enter to lobby (id: 7). Status Pending\n");
+        }
+        log.push_str(&format!(
+            "Log: Incoming client A:B:{member} to lobby (id: 7)\n"
+        ));
+        if id == 2 {
+            log.push_str("Log: Outgoing client A:B:42 exit from lobby (id: 7\n");
+        }
+        let status = if id == 5 { "Launching" } else { "Searching" };
+        let room = if id == 6 { "GameRoom" } else { "WaitingRoom" };
+        log.push_str(&format!("Log: Lobby - OnMultiplayerRoomCreated UDP\nLog: Exit lobby (id: 7) and clear state. Last status = {status}\nLog: [NET_ROOM] Network lifecycle | Stage=Game | Action=Entered | RoomType={room} | FightId={id} | Status=WaitClients\n"));
+    }
+    std::fs::write(path, log).expect("log");
+    let mut cache = StudyCache::default();
+    cache.queues.dir = Some(dir.path().into());
+    let f = StudyFilter::default();
+    let index = cache.load(&db, &f)?;
+    assert_eq!(index.summary(&f, never).totals.known_queue, 2);
+    let solo = StudyFilter {
+        queue: Some(QueueMode::Solo),
+        ..Default::default()
+    };
+    assert_eq!(
+        index.page(&solo, 100, 0, never).rows[0].match_id,
+        MatchId(2)
+    );
+    db.save_match_journal(
+        MatchId(1),
+        MatchJournal {
+            queue: QueueMode::Solo,
+            ..Default::default()
+        },
+    )?;
+    let index = cache.load(&db, &solo)?;
+    assert_eq!(index.summary(&solo, never).queues[0].totals.total, 2);
+    Ok(())
+}

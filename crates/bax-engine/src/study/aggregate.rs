@@ -21,7 +21,7 @@ impl StudyTotals {
         self.identified_specs += u32::from(!r.specs.is_empty());
         self.identified_faction += u32::from(r.faction.is_some());
         self.known_version += u32::from(r.version.is_some());
-        self.known_queue += u32::from(r.journal.queue != QueueMode::Unknown);
+        self.known_queue += u32::from(r.queue() != QueueMode::Unknown);
         if let Some(delta) = r.rating_delta {
             self.rated += 1;
             *self.rating_delta.get_or_insert(0.0) += delta;
@@ -135,7 +135,7 @@ impl StudyIndex {
             if let Some(side) = r.faction {
                 factions.entry(side).or_default().add(r);
             }
-            queues.entry(r.journal.queue).or_default().add(r);
+            queues.entry(r.queue()).or_default().add(r);
             if let Some(p) = &r.performance {
                 result.performance.add(p);
             }

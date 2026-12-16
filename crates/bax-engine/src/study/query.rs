@@ -63,7 +63,7 @@ impl<'a> Search<'a> {
             && f.outcome.is_none_or(|o| r.outcome == o)
             && f.report.is_none_or(|state| state.matches(&r.report))
             && f.favorite.is_none_or(|flag| flag == j.favorite)
-            && f.queue.is_none_or(|queue| j.queue == queue)
+            && f.queue.is_none_or(|queue| r.queue() == queue)
             && f.tag.as_ref().is_none_or(|tag| j.tags.contains(tag))
             && f.has_note
                 .is_none_or(|flag| flag != j.note.trim().is_empty())

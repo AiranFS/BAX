@@ -992,12 +992,15 @@ impl Engine {
         + 'static,
     ) -> Result<T, CommandError> {
         let reader = Arc::clone(&self.study);
+        let dir = self.snapshot().log.dir.as_ref().map(PathBuf::from);
         let replay = Arc::clone(&self.replay_availability);
         let cache = self.store_path.with_file_name("replays");
         tokio::task::spawn_blocking(move || {
-            let index = reader
+            let mut study = reader
                 .lock()
-                .map_err(|_| CommandError::Rejected("战绩读取连接不可用".into()))?
+                .map_err(|_| CommandError::Rejected("战绩读取连接不可用".into()))?;
+            study.set_log_dir(dir);
+            let index = study
                 .load(&filter)
                 .map_err(|e| CommandError::Rejected(e.to_string()))?;
             let game = crate::replay::game_dir();

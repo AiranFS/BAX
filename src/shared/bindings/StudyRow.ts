@@ -5,10 +5,11 @@ import type { MatchJournal } from "./MatchJournal";
 import type { MatchMode } from "./MatchMode";
 import type { Phase } from "./Phase";
 import type { PlayerId } from "./PlayerId";
+import type { QueueMode } from "./QueueMode";
 import type { ReportState } from "./ReportState";
 import type { StudyOutcome } from "./StudyOutcome";
 import type { Team } from "./Team";
 import type { TeamFaction } from "./TeamFaction";
 import type { Timestamp } from "./Timestamp";
 
-export type StudyRow = { matchId: MatchId, at: Timestamp | null, map: string | null, phase: Phase, selfTeam: Team | null, won: boolean | null, players: number, durationMs: number | null, report: ReportState, isDraw: boolean, selfId: PlayerId | null, hasLocalLog: boolean, mode: MatchMode, outcome: StudyOutcome, version: string | null, specs: Array<number>, faction: TeamFaction | null, ratingBefore: number | null, ratingAfter: number | null, ratingDelta: number | null, performance: FightPerformance | null, journal: MatchJournal, };
+export type StudyRow = { matchId: MatchId, at: Timestamp | null, map: string | null, phase: Phase, selfTeam: Team | null, won: boolean | null, players: number, durationMs: number | null, report: ReportState, isDraw: boolean, selfId: PlayerId | null, hasLocalLog: boolean, mode: MatchMode, outcome: StudyOutcome, version: string | null, specs: Array<number>, faction: TeamFaction | null, ratingBefore: number | null, ratingAfter: number | null, ratingDelta: number | null, performance: FightPerformance | null, detectedQueue: QueueMode, journal: MatchJournal, };
