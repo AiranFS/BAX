@@ -113,9 +113,9 @@ async function changeExperiment(key: "showExperimentalFeatures" | "airPrediction
 }
 const battle = useSetting(snapshot, "ui.battle");
 const overlayStages = [
-  { key: "menuScale", label: "游戏主菜单", description: "顶部居中显示日志状态和已启用的提醒数量。" },
+  { key: "menuScale", label: "游戏主菜单", description: "顶部显示日志状态，展开查看上局和提醒。" },
   { key: "briefingScale", label: "加载名单", description: "左上双栏显示双方名单。名单与部署同时到达时保留 10 秒阅读时间。" },
-  { key: "battleScale", label: "部署与战斗", description: "游戏计分栏右侧显示日志计时和提醒，可手动展开名单。" },
+  { key: "battleScale", label: "部署与战斗", description: "计分栏右侧显示双方均分，展开查看名单、计时和提醒。" },
   { key: "resultScale", label: "赛后摘要", description: "右下角显示对局摘要，向上展开详情。" },
 ] as const;
 type StageScale = typeof overlayStages[number]["key"];
@@ -135,7 +135,7 @@ const sliders = [
   { key: "fadePosition", get label() { return tr("渐变起点位置"); }, min: 0, max: 100, step: 1 },
   { key: "fadeEndOpacity", get label() { return tr("渐变末端不透明度"); }, min: 0, max: 100, step: 1 },
 ] as const;
-const overlaySliders = computed(() => sliders.filter(slider => slider.key !== "scale" || !appearance.value.adaptiveLayout));
+const overlaySliders = computed(() => sliders.filter(slider => !appearance.value.adaptiveLayout || slider.key === "opacity"));
 function changeWidth(event: Event) {
   const input = event.target as HTMLInputElement;
   if (!input.value || !input.validity.valid) {
@@ -519,7 +519,7 @@ async function exportDiag() {
             @change="run(() => saveSetting(appearance, 'ui.overlay', { [slider.key]: ($event.target as HTMLInputElement).valueAsNumber / 100 }))"
           />
           <span class="num">{{ Math.round(appearance[slider.key] * 100) }}%</span>
-          <span v-if="slider.key === 'fadePosition'" class="hint">{{ appearance.adaptiveLayout ? tr("加载名单向右渐隐，局内和赛后向左渐隐") : tr("从左边缘量起，起点右侧保持背景不透明度") }}</span>
+          <span v-if="slider.key === 'fadePosition'" class="hint">{{ tr("从左边缘量起，起点右侧保持背景不透明度") }}</span>
           <span v-if="!appearance.adaptiveLayout && slider.key === 'fadeEndOpacity'" class="hint">{{ tr("左边缘保留的背景不透明度比例") }}</span>
         </div>
       </template>

@@ -25,7 +25,7 @@ export function dockStage(match: MatchView | null, prefs: OverlayAppearance, off
 
 /** The game sizes HUD elements by client height. CSS pixels already include monitor DPI. */
 export function dockSize({ stage, viewport }: OverlayDock, paired: boolean, dpr: number, prefs: OverlayAppearance) {
-  const width = stage === "menu" ? 320 : stage === "briefing" ? (paired ? 456 : 340) : stage === "battle" ? 296 : 360;
+  const width = stage === "menu" ? 320 : paired ? 512 : stage === "briefing" ? 340 : stage === "battle" ? 296 : 360;
   const scale = prefs[`${stage}Scale`];
   const zoom = Math.min(viewport.width / width, viewport.height / 1080 * scale) / dpr;
   return { width, zoom, maxHeight: Math.floor(viewport.height / dpr / zoom) };
@@ -40,7 +40,7 @@ export function visibleRows(items: OverlayItem[], confirmedDock: boolean): Overl
 }
 
 /** Keep the keyed rows (and their open cards) intact. Only assign columns for confirmed sides. */
-export function boardCells(items: OverlayItem[]): string[] | null {
+export function boardCells(items: OverlayItem[], first: "alpha" | "bravo" = "alpha"): string[] | null {
   const heads = items.filter(i => i.kind === "head");
   const alpha = heads.find(i => i.group.key === "alpha")?.count;
   const bravo = heads.find(i => i.group.key === "bravo")?.count;
@@ -49,16 +49,16 @@ export function boardCells(items: OverlayItem[]): string[] | null {
   const rows = [0, 0, 0];
   const extraStart = Math.max(alpha, bravo) + 1;
   return items.map(item => {
-    if (item.kind === "head") column = item.group.key === "alpha" ? 1 : item.group.key === "bravo" ? 2 : 0;
+    if (item.kind === "head") column = item.group.key === first ? 1 : ["alpha", "bravo"].includes(item.group.key) ? 2 : 0;
     const row = ++rows[column];
     return column ? `${row} / ${column}` : `${row + extraStart} / 1 / auto / -1`;
   });
 }
 
 /** Board and strip share game order. A partial average is useful, a partial probability is misleading. */
-export function comparison(mode: MatchMode, groups: RosterGroup[]) {
-  const left = groups.find(g => g.key === "alpha");
-  const right = groups.find(g => g.key === "bravo");
+export function comparison(mode: MatchMode, groups: RosterGroup[], first: "alpha" | "bravo" = "alpha") {
+  const left = groups.find(g => g.key === first);
+  const right = groups.find(g => g.key === (first === "alpha" ? "bravo" : "alpha"));
   if (!left || !right) return null;
   const a = left.averageValue, b = right.averageValue;
   const complete = left.count === right.count && left.rated === left.count && right.rated === right.count;
