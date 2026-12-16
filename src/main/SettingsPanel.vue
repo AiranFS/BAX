@@ -3,7 +3,7 @@ import { chooseLanguage } from "../i18n/desktop";
 import type { Message } from "../i18n";
 import { hotkeyText, nativeText } from "../i18n/feedback";
 import { displayLabel, locale, tr } from "../i18n/vue";
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 
 import {
   type Appearance,
@@ -28,8 +28,11 @@ import PlayerDisplaySettings from "./PlayerDisplaySettings.vue";
 import ReportColorSettings from "./ReportColorSettings.vue";
 import ReplayColorSettings from "./ReplayColorSettings.vue";
 import RadarBaselineSettings from "./RadarBaselineSettings.vue";
-import LogDirectory from "./LogDirectory.vue";
+import GuideLogs from "./settings/GuideLogs.vue";
+import { usePreferences } from "./settings/preferences";
 import ApiRequestCounts from "./ApiRequestCounts.vue";
+
+defineEmits<{ guide: [] }>();
 
 const sourceChecks = ref<SourceCheck[] | null>(null);
 const sourcesBusy = ref(false);
@@ -95,6 +98,25 @@ async function updateAction(action: () => Promise<void>) {
   try { await action(); } catch (error) { updateError.value = error; }
 }
 const appearance = useSetting(snapshot, "ui.overlay");
+const efficiency = useSetting(snapshot, "ui.efficiency");
+const { group, query, visible, reset } = usePreferences(() => appearance.value.showExperimentalFeatures);
+const tools = ref<HTMLElement>();
+watch([group, query], () => tools.value?.closest("main")?.scrollTo({ top: 0 }), { flush: "post" });
+async function showUpdate() {
+  reset();
+  await nextTick();
+  const card = document.getElementById("app-update");
+  card?.focus();
+  card?.scrollIntoView({ block: "start" });
+}
+defineExpose({ showUpdate });
+
+async function changeEfficiency(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const saved = await run(() => saveSetting(efficiency.value, "ui.efficiency", { enabled: input.checked }));
+  if (!saved) input.checked = efficiency.value.enabled;
+}
+
 const savingExperiment = ref(false);
 async function changeExperiment(key: "showExperimentalFeatures" | "airPredictionEnabled", event: Event) {
   const input = event.target as HTMLInputElement;
@@ -152,8 +174,10 @@ async function run(action: () => Promise<void>, done: Message = "已保存") {
   try {
     await action();
     message.value = { ok: true, get text() { return tr(done); } };
+    return true;
   } catch (error) {
     message.value = { ok: false, get text() { return errorText(error); } };
+    return false;
   }
 }
 
@@ -208,10 +232,10 @@ function resetAppearance() {
 const toggleOverlayKey = ref("");
 const toggleLockKey = ref("");
 watch(
-  hotkeys,
-  (value) => {
-    toggleOverlayKey.value = value.toggleOverlay;
-    toggleLockKey.value = value.toggleLock;
+  [() => hotkeys.value.toggleOverlay, () => hotkeys.value.toggleLock],
+  ([overlay, lock]) => {
+    toggleOverlayKey.value = overlay;
+    toggleLockKey.value = lock;
   },
   { immediate: true },
 );
@@ -246,7 +270,24 @@ async function exportDiag() {
 </script>
 
 <template>
-  <section class="card language-card">
+  <div ref="tools" class="preference-tools row filters">
+    <select v-model="group" class="dropdown-trigger" :aria-label="tr('设置分组')">
+      <option value="all">{{ tr("全部") }}</option>
+      <option value="general">{{ tr("通用") }}</option>
+      <option value="overlay">{{ tr("悬浮窗") }}</option>
+      <option value="players">{{ tr("玩家") }}</option>
+      <option value="appearance">{{ tr("外观") }}</option>
+      <option value="data">{{ tr("数据与诊断") }}</option>
+    </select>
+    <input v-model="query" type="search" :aria-label="tr('搜索设置')" :placeholder="tr('搜索设置')" />
+    <button :disabled="!snapshot" @click="$emit('guide')">{{ tr("使用引导") }}</button>
+  </div>
+  <div v-if="!visible.size" class="row" role="status">
+    {{ tr("没有匹配的设置。") }}
+    <button @click="reset">{{ tr("清除筛选") }}</button>
+  </div>
+
+  <section v-show="visible.has('language')" class="card language-card">
     <div>
       <h2 id="language-heading">{{ tr("语言") }}</h2>
       <p id="language-scope" class="hint">{{ tr("应用于主窗口和悬浮窗。") }}</p>
@@ -258,7 +299,29 @@ async function exportDiag() {
       </label>
     </div>
   </section>
-  <section v-if="update" id="app-update" class="card" tabindex="-1">
+
+  <section v-show="visible.has('startup')" class="card">
+    <h2>{{ tr("启动与性能") }}</h2>
+    <label class="row">
+      <input type="checkbox" :checked="efficiency.enabled" :disabled="!snapshot" aria-describedby="efficiency-hint" @change="changeEfficiency" />
+      {{ tr("轻量模式") }}
+    </label>
+    <p id="efficiency-hint" class="hint">{{ tr("减少主窗口在后台的刷新和动画，保留悬浮窗和提醒。") }}</p>
+    <h3>{{ tr("随游戏启动与退出") }}</h3>
+    <label class="row">
+      <input type="checkbox" :checked="gameAutostart" :disabled="autostartBusy" @change="changeAutostart" />
+      {{ tr("启动 Broken Arrow 时打开 BAX") }}
+    </label>
+    <p class="hint">{{ tr("开启后，Windows 登录时会运行轻量监听程序。游戏期间手动退出 BAX 后，下次启动游戏时再打开。") }}</p>
+    <label class="row">
+      <input type="checkbox" :checked="gameLifecycle.exitWithGame" :disabled="!snapshot"
+        @change="run(() => saveSetting(gameLifecycle, 'ui.gameLifecycle', { exitWithGame: ($event.target as HTMLInputElement).checked }))" />
+      {{ tr("退出 Broken Arrow 时关闭 BAX") }}
+    </label>
+    <p v-if="lifecycleError" role="alert" class="error">{{ errorText(lifecycleError) }}</p>
+  </section>
+
+  <section v-show="visible.has('app-update')" v-if="update" id="app-update" class="card" tabindex="-1">
     <h2>{{ tr("应用更新") }}</h2>
     <p>BAX {{ update.currentVersion }} · {{ displayLabel(update.build) }}</p>
     <label v-if="update.canInstall" class="row">
@@ -282,125 +345,23 @@ async function exportDiag() {
     <p v-if="updateError" class="error" role="alert">{{ errorText(updateError) }}</p>
     <details v-if="update.notes"><summary>{{ tr("版本说明") }}</summary><p class="release-notes">{{ update.notes }}</p></details>
   </section>
-  <section class="card" aria-labelledby="sources-heading" :aria-busy="sourcesBusy">
-    <h2 id="sources-heading">{{ tr("数据源") }}</h2>
-    <p>{{ tr("玩家资料、近期比赛和战报来自 STB，社区标记和昵称搜索来自 BATrace。单位目录由 BAX 内置。") }}</p>
-    <p class="hint">{{ tr("优先复用缓存。服务异常时暂停重试，已保存的资料与战报仍可查看。") }}</p>
-    <ApiRequestCounts :probing="sourcesBusy" />
-    <button :disabled="sourcesBusy" @click="checkSources">{{ sourcesBusy ? tr("正在查询…") : tr("查询数据源状态") }}</button>
-    <p v-if="!sourceChecks && !sourcesBusy" class="hint">{{ tr("尚未查询。手动检查会请求少量公开样本，结果保留 30 秒。") }}</p>
-    <p v-if="sourcesBusy" role="status">{{ tr("正在分别检查各接口，通常需要几秒钟…") }}</p>
-    <p v-if="sourcesError" class="error" role="alert">{{ errorText(sourcesError) }}</p>
-    <div v-if="sourceChecks" class="source-results" aria-live="polite">
-      <div v-for="source in sourceChecks" :key="source.name" class="source-result">
-        <strong>{{ displayLabel(source.name) }}</strong>
-        <span :class="source.available ? 'hint' : 'error'">{{ source.available ? tr("可用") : tr("未通过") }} · {{ nativeText(source.message) }} <template v-if="source.retryAfterSecs != null">· {{ tr("查询时还需等待 {0} 秒", source.retryAfterSecs) }}</template></span>
-        <span class="hint num">{{ source.latencyMs }} ms · {{ new Date(source.checkedAt * 1000).toLocaleTimeString(locale) }}</span>
-      </div>
-      <p class="hint">{{ tr("结果仅代表本机此次样本请求。战报样本可能过期；一个接口可用不代表所有功能正常。") }}</p>
-    </div>
-  </section>
-  <PlayerDisplaySettings :saving-experiment="savingExperiment" @forecast="changeExperiment('airPredictionEnabled', $event)" />
-  <section class="card">
-    <h2>{{ tr("随游戏启动与退出") }}</h2>
-    <label class="row">
-      <input type="checkbox" :checked="gameAutostart" :disabled="autostartBusy" @change="changeAutostart" />
-      {{ tr("启动 Broken Arrow 时打开 BAX") }}
-    </label>
-    <p class="hint">{{ tr("开启后，Windows 登录时会运行轻量监听程序。游戏期间手动退出 BAX 后，下次启动游戏时再打开。") }}</p>
-    <label class="row">
-      <input type="checkbox" :checked="gameLifecycle.exitWithGame" :disabled="!snapshot"
-        @change="run(() => saveSetting(gameLifecycle, 'ui.gameLifecycle', { exitWithGame: ($event.target as HTMLInputElement).checked }))" />
-      {{ tr("退出 Broken Arrow 时关闭 BAX") }}
-    </label>
-    <p v-if="lifecycleError" role="alert" class="error">{{ errorText(lifecycleError) }}</p>
-  </section>
-  <section class="card" aria-labelledby="skin-heading">
-    <h2 id="skin-heading">{{ tr("外观") }}</h2>
-    <div class="skins" role="radiogroup" :aria-label="tr('皮肤')">
-      <!-- 每个选项带自己的 data-skin，按那个皮肤的变量渲染，当作预览；行内样式叠加这个皮肤上改过的颜色 -->
-      <label
-        v-for="option in skins"
-        :key="option.id"
-        class="skin-option"
-        :data-skin="option.id"
-        :style="colorVars(skinSettings.colors[option.id])"
-      >
-        <span class="skin-preview" aria-hidden="true">
-          <span class="sp-nav"><i /><i class="on" /><i /></span>
-          <span class="sp-main">
-            <span class="sp-card">
-              <span class="sp-head"><i class="sp-title" /><b class="sp-value num">12:34</b></span>
-              <span class="sp-row self"><i class="sp-friend" /><i class="sp-line" /></span>
-              <span class="sp-row"><i class="sp-foe" /><i class="sp-line" /></span>
-            </span>
-            <span class="sp-button">{{ tr("保存") }}</span>
-          </span>
-        </span>
-        <span class="skin-name">
-          <input type="radio" name="skin" :value="option.id" :checked="currentSkin === option.id" @change="chooseSkin(option.id)" />
-          {{ option.name }}
-        </span>
-        <span class="skin-description">{{ option.description }}</span>
-      </label>
-    </div>
-    <p class="hint">{{ tr("主窗口与悬浮窗同时切换。") }}</p>
 
-    <h3>{{ tr("颜色 · {0}", currentSkinName) }}</h3>
-    <p class="hint">{{ tr("只改当前皮肤，换皮肤时各自保留；主窗口与悬浮窗同时生效。") }}</p>
+  <section v-show="visible.has('hotkeys')" class="card">
+    <h2>{{ tr("快捷键") }}</h2>
+    <p class="hint">{{ tr("例如 Ctrl+Alt+B 或 F8。输入和选词键留给输入法；留空可停用该快捷键。") }}</p>
     <div class="grid">
-      <template v-for="c in colorRows" :key="c.key">
-        <label :for="`color-${c.key}`">{{ c.name }}</label>
-        <div class="row">
-          <input
-            :id="`color-${c.key}`"
-            type="color"
-            class="swatch"
-            :value="c.value"
-            @change="setColor(c.key, ($event.target as HTMLInputElement).value)"
-          />
-          <span class="code">{{ c.value }}</span>
-          <span class="hint">{{ c.usage }}</span>
-          <button v-if="c.custom" class="small" @click="setColor(c.key, null)">{{ tr("恢复皮肤颜色") }}</button>
-          <span v-if="c.low" class="low-contrast">{{ tr("对比度只有 {0}:1，作文字时可能看不清", c.low.toFixed(1)) }}</span>
-        </div>
-      </template>
+      <label for="toggle-overlay">{{ tr("显示 / 隐藏悬浮窗") }}</label>
+      <input id="toggle-overlay" v-model="toggleOverlayKey" type="text" />
+      <label for="toggle-lock">{{ tr("锁定 / 解锁悬浮窗") }}</label>
+      <input id="toggle-lock" v-model="toggleLockKey" type="text" />
     </div>
-
-    <ReportColorSettings />
-    <ReplayColorSettings />
-
-    <h3>{{ tr("字号与间距") }}</h3>
-    <div class="grid">
-      <label for="font-scale">{{ tr("字号") }}</label>
-      <div class="row">
-        <input
-          id="font-scale"
-          type="range"
-          :min="fontScaleRange.min"
-          :max="fontScaleRange.max"
-          :step="fontScaleRange.step"
-          :value="skinSettings.fontScale"
-          @change="setFontScale(($event.target as HTMLInputElement).value)"
-        />
-        <span class="num">{{ Math.round(skinSettings.fontScale * 100) }}%</span>
-      </div>
-      <label id="density-label">{{ tr("间距") }}</label>
-      <div class="row" role="radiogroup" aria-labelledby="density-label">
-        <label v-for="d in densities" :key="d.id" class="check">
-          <input type="radio" name="density" :checked="skinSettings.density === d.id" @change="setDensity(d.id)" />
-          {{ d.name }}
-        </label>
-      </div>
-    </div>
-    <p class="hint">{{ tr("字号与间距只调整主窗口；悬浮窗的大小用下面“悬浮窗”里的缩放。") }}</p>
     <div class="row actions">
-      <button :disabled="isDefaultAppearance(skinSettings)" @click="resetAppearance">{{ tr("恢复默认外观") }}</button>
-      <span class="hint">{{ tr("恢复「{0}」的颜色和默认字号、间距", currentSkinName) }}</span>
+      <button class="primary" @click="saveHotkeys">{{ tr("保存快捷键") }}</button>
     </div>
+    <p v-for="error in status?.hotkeyErrors ?? []" :key="error.action" class="error">{{ hotkeyText(error) }}</p>
   </section>
 
-  <section id="overlay-layout" class="card" aria-labelledby="overlay-settings-heading">
+  <section v-show="visible.has('overlay-layout')" id="overlay-layout" class="card" aria-labelledby="overlay-settings-heading">
     <h2 id="overlay-settings-heading">{{ tr("悬浮窗") }}</h2>
     <!-- Legacy capture controls are retained for the opt-in build. -->
     <template v-if="status?.windowCaptureAvailable">
@@ -504,30 +465,146 @@ async function exportDiag() {
     </div>
   </section>
 
-  <section class="card">
-    <h2>{{ tr("快捷键") }}</h2>
-    <p class="hint">{{ tr("例如 Ctrl+Alt+B 或 F8。输入和选词键留给输入法；留空可停用该快捷键。") }}</p>
+  <PlayerDisplaySettings v-show="visible.has('player-display')" :saving-experiment="savingExperiment" @forecast="changeExperiment('airPredictionEnabled', $event)" />
+
+  <RadarBaselineSettings v-show="visible.has('radar')" />
+
+  <section v-show="visible.has('skin')" class="card" aria-labelledby="skin-heading">
+    <h2 id="skin-heading">{{ tr("外观") }}</h2>
+    <div class="skins" role="radiogroup" :aria-label="tr('皮肤')">
+      <!-- 每个选项带自己的 data-skin，按那个皮肤的变量渲染，当作预览；行内样式叠加这个皮肤上改过的颜色 -->
+      <label
+        v-for="option in skins"
+        :key="option.id"
+        class="skin-option"
+        :data-skin="option.id"
+        :style="colorVars(skinSettings.colors[option.id])"
+      >
+        <span class="skin-preview" aria-hidden="true">
+          <span class="sp-nav"><i /><i class="on" /><i /></span>
+          <span class="sp-main">
+            <span class="sp-card">
+              <span class="sp-head"><i class="sp-title" /><b class="sp-value num">12:34</b></span>
+              <span class="sp-row self"><i class="sp-friend" /><i class="sp-line" /></span>
+              <span class="sp-row"><i class="sp-foe" /><i class="sp-line" /></span>
+            </span>
+            <span class="sp-button">{{ tr("保存") }}</span>
+          </span>
+        </span>
+        <span class="skin-name">
+          <input type="radio" name="skin" :value="option.id" :checked="currentSkin === option.id" @change="chooseSkin(option.id)" />
+          {{ option.name }}
+        </span>
+        <span class="skin-description">{{ option.description }}</span>
+      </label>
+    </div>
+    <p class="hint">{{ tr("主窗口与悬浮窗同时切换。") }}</p>
+  </section>
+
+  <section v-show="visible.has('type')" class="card">
+    <h2>{{ tr("字号与间距") }}</h2>
     <div class="grid">
-      <label>{{ tr("显示 / 隐藏悬浮窗") }}</label>
-      <input v-model="toggleOverlayKey" type="text" />
-      <label>{{ tr("锁定 / 解锁悬浮窗") }}</label>
-      <input v-model="toggleLockKey" type="text" />
+      <label for="font-scale">{{ tr("字号") }}</label>
+      <div class="row">
+        <input
+          id="font-scale"
+          type="range"
+          :min="fontScaleRange.min"
+          :max="fontScaleRange.max"
+          :step="fontScaleRange.step"
+          :value="skinSettings.fontScale"
+          @change="setFontScale(($event.target as HTMLInputElement).value)"
+        />
+        <span class="num">{{ Math.round(skinSettings.fontScale * 100) }}%</span>
+      </div>
+      <label id="density-label">{{ tr("间距") }}</label>
+      <div class="row" role="radiogroup" aria-labelledby="density-label">
+        <label v-for="d in densities" :key="d.id" class="check">
+          <input type="radio" name="density" :checked="skinSettings.density === d.id" @change="setDensity(d.id)" />
+          {{ d.name }}
+        </label>
+      </div>
     </div>
+    <p class="hint">{{ tr("字号与间距只调整主窗口；悬浮窗的大小用下面“悬浮窗”里的缩放。") }}</p>
     <div class="row actions">
-      <button class="primary" @click="saveHotkeys">{{ tr("保存快捷键") }}</button>
+      <button :disabled="isDefaultAppearance(skinSettings)" @click="resetAppearance">{{ tr("恢复默认外观") }}</button>
+      <span class="hint">{{ tr("恢复「{0}」的颜色和默认字号、间距", currentSkinName) }}</span>
     </div>
-    <p v-for="error in status?.hotkeyErrors ?? []" :key="error.action" class="error">{{ hotkeyText(error) }}</p>
   </section>
 
-  <RadarBaselineSettings />
+  <section v-show="visible.has('colors')" class="card">
+    <h2>{{ tr("颜色 · {0}", currentSkinName) }}</h2>
+    <p class="hint">{{ tr("只改当前皮肤，换皮肤时各自保留；主窗口与悬浮窗同时生效。") }}</p>
+    <div class="grid">
+      <template v-for="c in colorRows" :key="c.key">
+        <label :for="`color-${c.key}`">{{ c.name }}</label>
+        <div class="row">
+          <input
+            :id="`color-${c.key}`"
+            type="color"
+            class="swatch"
+            :value="c.value"
+            @change="setColor(c.key, ($event.target as HTMLInputElement).value)"
+          />
+          <span class="code">{{ c.value }}</span>
+          <span class="hint">{{ c.usage }}</span>
+          <button v-if="c.custom" class="small" @click="setColor(c.key, null)">{{ tr("恢复皮肤颜色") }}</button>
+          <span v-if="c.low" class="low-contrast">{{ tr("对比度只有 {0}:1，作文字时可能看不清", c.low.toFixed(1)) }}</span>
+        </div>
+      </template>
+    </div>
 
+    <ReportColorSettings />
+    <ReplayColorSettings />
+  </section>
 
-  <section class="card">
+  <section v-show="visible.has('logs')" class="card">
     <h2>{{ tr("游戏日志") }}</h2>
-    <LogDirectory settings />
+    <GuideLogs />
   </section>
 
-  <section class="card">
+  <!-- DataHealth -->
+
+  <section v-show="visible.has('data-storage')" id="data-storage" class="card" :aria-busy="!!transferring">
+    <h2>{{ tr("数据") }}</h2>
+    <fieldset :disabled="!status?.dataDir || !!transferring">
+      <div class="row">
+        <span class="path">{{ status?.dataDir ?? "…" }}</span>
+        <button @click="transfer('open')">{{ tr("打开文件夹") }}</button>
+        <button :disabled="matchActive" @click="transfer('relocate')">{{ tr("更改存储路径") }}</button>
+      </div>
+      <p class="hint">{{ tr("选择空文件夹后，BAX 会复制长期库并重启，原目录保留。") }}</p>
+      <div class="row backup-actions">
+        <button @click="transfer('export')">{{ tr("导出数据") }}</button>
+        <button :disabled="matchActive" @click="transfer('import')">{{ tr("从备份迁入") }}</button>
+      </div>
+      <p class="hint">{{ tr("备份包含玩家档案、备注、比赛记录、战报和设置。回放文件、缓存和诊断日志留在原处。") }}</p>
+      <p class="hint">{{ tr("迁入时会重启 BAX，先备份本机数据，再用所选备份整库替换。") }}</p>
+      <p v-if="matchActive" class="hint">{{ tr("比赛或回放结束后可迁入数据或更改路径。") }}</p>
+      <p v-if="transferring" role="status">{{ tr("正在处理数据…") }}</p>
+    </fieldset>
+  </section>
+
+  <section v-show="visible.has('sources')" class="card" aria-labelledby="sources-heading" :aria-busy="sourcesBusy">
+    <h2 id="sources-heading">{{ tr("数据源") }}</h2>
+    <p>{{ tr("玩家资料、近期比赛和战报来自 STB，社区标记和昵称搜索来自 BATrace。单位目录由 BAX 内置。") }}</p>
+    <p class="hint">{{ tr("优先复用缓存。服务异常时暂停重试，已保存的资料与战报仍可查看。") }}</p>
+    <ApiRequestCounts :probing="sourcesBusy" />
+    <button :disabled="sourcesBusy" @click="checkSources">{{ sourcesBusy ? tr("正在查询…") : tr("查询数据源状态") }}</button>
+    <p v-if="!sourceChecks && !sourcesBusy" class="hint">{{ tr("尚未查询。手动检查会请求少量公开样本，结果保留 30 秒。") }}</p>
+    <p v-if="sourcesBusy" role="status">{{ tr("正在分别检查各接口，通常需要几秒钟…") }}</p>
+    <p v-if="sourcesError" class="error" role="alert">{{ errorText(sourcesError) }}</p>
+    <div v-if="sourceChecks" class="source-results" aria-live="polite">
+      <div v-for="source in sourceChecks" :key="source.name" class="source-result">
+        <strong>{{ displayLabel(source.name) }}</strong>
+        <span :class="source.available ? 'hint' : 'error'">{{ source.available ? tr("可用") : tr("未通过") }} · {{ nativeText(source.message) }} <template v-if="source.retryAfterSecs != null">· {{ tr("查询时还需等待 {0} 秒", source.retryAfterSecs) }}</template></span>
+        <span class="hint num">{{ source.latencyMs }} ms · {{ new Date(source.checkedAt * 1000).toLocaleTimeString(locale) }}</span>
+      </div>
+      <p class="hint">{{ tr("结果仅代表本机此次样本请求。战报样本可能过期；一个接口可用不代表所有功能正常。") }}</p>
+    </div>
+  </section>
+
+  <section v-show="visible.has('diagnostics')" class="card">
     <h2>{{ tr("诊断") }}</h2>
     <p class="hint">
       {{ tr("BAX 把运行过程记在诊断日志里，出问题时用来排查。日志里有玩家 ID，需要发给别人时请用“导出诊断包”： 导出时玩家 ID、比赛 ID 和 Windows 用户名会被替换，不包含玩家名字。") }}
@@ -556,27 +633,7 @@ async function exportDiag() {
     </div>
   </section>
 
-  <section id="data-storage" class="card" :aria-busy="!!transferring">
-    <h2>{{ tr("数据") }}</h2>
-    <fieldset :disabled="!status?.dataDir || !!transferring">
-      <div class="row">
-        <span class="path">{{ status?.dataDir ?? "…" }}</span>
-        <button @click="transfer('open')">{{ tr("打开文件夹") }}</button>
-        <button :disabled="matchActive" @click="transfer('relocate')">{{ tr("更改存储路径") }}</button>
-      </div>
-      <p class="hint">{{ tr("选择空文件夹后，BAX 会复制长期库并重启，原目录保留。") }}</p>
-      <div class="row backup-actions">
-        <button @click="transfer('export')">{{ tr("导出数据") }}</button>
-        <button :disabled="matchActive" @click="transfer('import')">{{ tr("从备份迁入") }}</button>
-      </div>
-      <p class="hint">{{ tr("备份包含玩家档案、备注、比赛记录、战报和设置。回放文件、缓存和诊断日志留在原处。") }}</p>
-      <p class="hint">{{ tr("迁入时会重启 BAX，先备份本机数据，再用所选备份整库替换。") }}</p>
-      <p v-if="matchActive" class="hint">{{ tr("比赛或回放结束后可迁入数据或更改路径。") }}</p>
-      <p v-if="transferring" role="status">{{ tr("正在处理数据…") }}</p>
-    </fieldset>
-  </section>
-
-  <section id="experimental" class="card">
+  <section v-show="visible.has('experimental')" id="experimental" class="card">
     <label class="check">
       <input type="checkbox" :disabled="!snapshot || savingExperiment" :checked="appearance.showExperimentalFeatures"
         @change="changeExperiment('showExperimentalFeatures', $event)" />
@@ -592,7 +649,23 @@ async function exportDiag() {
 </template>
 
 <style scoped>
-#experimental, #data-storage { scroll-margin-block: 12px; }
+.preference-tools {
+  position: sticky; top: 0; z-index: 1; padding-block: calc(10px * var(--bax-density));
+  background: rgb(var(--bax-bg-rgb)); margin-bottom: calc(6px * var(--bax-density));
+}
+.preference-tools select {
+  padding: 5px 28px 5px 8px; max-width: 46%; background-color: var(--bax-surface-2);
+  border: 1px solid var(--bax-border); border-radius: var(--bax-radius-sm);
+}
+.preference-tools input { flex: 1; min-width: 7em; }
+.preference-tools :focus-visible { outline: 2px solid var(--bax-accent); outline-offset: 1px; }
+.card, .card :deep(:focus-visible) { scroll-margin-top: 5rem; }
+.grid > input { min-width: 0; }
+@container workspace (max-width: 540px) {
+  .card .grid { grid-template-columns: minmax(0, 1fr); }
+  .card .grid > label:not(.check) { font-weight: 600; }
+  .card, .card :deep(:focus-visible) { scroll-margin-top: 7rem; }
+}
 #data-storage fieldset { border:0; margin:0; padding:0; min-width:0; }
 #data-storage .row { flex-wrap:wrap; }
 #data-storage .hint, #experimental .hint { margin:8px 0 0; }

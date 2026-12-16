@@ -14,6 +14,10 @@ import PlayersPanel from "./PlayersPanel.vue";
 import RemindersPanel from "./RemindersPanel.vue";
 import ReplayPanel from "./ReplayPanel.vue";
 import SettingsPanel from "./SettingsPanel.vue";
+import SetupGuide from "./settings/SetupGuide.vue";
+
+const settings = ref<InstanceType<typeof SettingsPanel>>();
+const guide = ref<InstanceType<typeof SetupGuide>>();
 
 const snapshot = useSnapshot();
 const appStatus = useAppStatus();
@@ -27,10 +31,10 @@ async function openUpdate() {
   dismissedVersion.value = appStatus.value?.update.version ?? null;
   openTab("settings");
   await nextTick();
-  document.getElementById("app-update")?.focus();
+  await settings.value?.showUpdate();
 }
 const CareerPanel = defineAsyncComponent(() => import("./CareerPanel.vue"));
-const panels = { match: MatchPanel, career: CareerPanel, history: HistoryPanel, replay: ReplayPanel, players: PlayersPanel, reminders: RemindersPanel, settings: SettingsPanel };
+const panels = { match: MatchPanel, career: CareerPanel, history: HistoryPanel, replay: ReplayPanel, players: PlayersPanel, reminders: RemindersPanel };
 /** 导航与刊头上的页名；英文代号只在皮肤打开刊头时显示 */
 const pages: Record<Tab, { title: string; code: string }> = {
   match: { get title() { return tr("当前对局"); }, code: "LIVE MATCH" },
@@ -57,6 +61,7 @@ const apiLine = computed(() => {
 <template>
   <div class="shell">
     <SpecialNoticeDialog />
+    <SetupGuide ref="guide" />
     <nav>
       <div class="brand-row">
         <button type="button" class="back" :disabled="!canGoBack" :title="tr('返回上一页')" :aria-label="tr('返回上一页')" @click="goBack">
@@ -87,7 +92,8 @@ const apiLine = computed(() => {
           <span class="mast-scale">IRONBOW<span>−40°C</span><span>+150°C</span></span>
         </header>
         <KeepAlive include="PlayersPanel,RemindersPanel">
-          <component :is="panels[tab]" />
+          <SettingsPanel v-if="tab === 'settings'" ref="settings" @guide="guide?.open('manual')" />
+          <component v-else :is="panels[tab]" />
         </KeepAlive>
       </div>
     </main>
