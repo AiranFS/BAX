@@ -30,7 +30,11 @@ import HistoryLogToolbar from "./HistoryLogToolbar.vue";
 import MatchTag from "../shared/MatchTag.vue";
 import SupplyAnalysis from "./SupplyAnalysis.vue";
 import SortieExplorer from "./SortieExplorer.vue";
-import { openPlayer, openReplay } from "./navigation";
+import { openPlayer, openReplay, reportReturn } from "./navigation";
+import { curveSecond, leadIn, teamCurve, validTime } from "./review";
+import ReviewTime from "./ReviewTime.vue";
+import ReviewIntervals from "./ReviewIntervals.vue";
+import ReplayNotes from "./ReplayNotes.vue";
 import PlayerRatingBadge from "../shared/PlayerRatingBadge.vue";
 import { usePlayerRatings } from "../shared/usePlayerRatings";
 import UnitPreferenceBadge from "../shared/UnitPreferenceBadge.vue";
@@ -40,7 +44,14 @@ import { matchModeNames } from "../shared/match-presentation";
 import ReplayUnitList from "./ReplayUnitList.vue";
 import { replayPlayerName, useMatchReplay } from "./useMatchReplay";
 
-const showProfiles = ref(false);
+const report = ref<HTMLElement>();
+const explorer = ref<InstanceType<typeof SortieExplorer>>();
+const notes = ref<InstanceType<typeof ReplayNotes>>();
+const restored = reportReturn?.value;
+let pendingReturn = restored;
+const showProfiles = ref(restored?.profiles ?? false);
+const reviewWindow = ref<[number, number] | null>(restored?.reviewWindow ?? null);
+const extraDetails = ref(new Set(restored?.details));
 const props = defineProps<{ id: number; perspectiveId?: number; previewMap?: string | null; row?: StudyRow | null }>();
 const emit = defineEmits<{ requested: [] }>();
 
@@ -51,7 +62,7 @@ const preferences = usePlayerValues(() => shown(snapshot.value, "history", "unit
 const playerRatings = usePlayerRatings("history", () => view.value?.analysis?.players.map(p => p.id) ?? []);
 const loading = ref(false);
 const failure = ref<string | null>(null);
-const expanded = ref<number | null>(null);
+const expanded = ref<number | null>(restored?.expanded ?? null);
 const requesting = ref(false);
 const selectedRange = ref<[number, number] | null>(null);
 
@@ -59,7 +70,7 @@ const isCancelled = () => props.row?.report.state === "cancelled";
 const { replay, available: replayAvailable, destructions, listLoading, listError, loadDestructions, busy: replayBusy, error: replayError, reveal: revealReplay, download: downloadReplay, byPlayer: replayPlayers, targets } =
   useMatchReplay(() => isCancelled() ? null : props.id);
 const replayPrefix = useId();
-const replayExpanded = ref(new Set<number>());
+const replayExpanded = ref(new Set<number>(restored?.players));
 watch([() => props.id, isCancelled], () => {
   replayExpanded.value.clear();
 }, { flush: "sync" });
@@ -100,7 +111,13 @@ watch(
       ++requestRevision;
       requesting.value = false;
       view.value = null;
-      expanded.value = null;
+      if (oldId != null) {
+        pendingReturn = null;
+        expanded.value = null;
+        showProfiles.value = false;
+        reviewWindow.value = null;
+        extraDetails.value.clear();
+      }
       selectedRange.value = null;
       void load();
     } else if (reportChanged(snapshot.value?.archive, oldSeq ?? 0, id)
@@ -182,9 +199,38 @@ const replayPalette = computed(() => reportPalette(players.value, localId.value,
   props.row?.selfTeam ?? teamOf(localId.value) ?? selfTeam.value, customEnabled.value ? palette.value : null, { alpha: teamColor("alpha"), bravo: teamColor("bravo") }));
 const playerColors = computed(() => replayPalette.value.stylesFor(players.value));
 const replayObserver = computed(() => props.perspectiveId ?? localId.value);
-function playReplay() {
-  openReplay({ id: props.id, map: reportMap.value, observer: replayObserver.value, selfId: localId.value, team: selfTeam.value,
-    roster: players.value.map(({ id, team }) => ({ id, team })) });
+// 档案预览的滚动容器是弹窗内容；比赛记录则随主窗口滚动。
+const scroller = () => props.perspectiveId == null ? report.value?.closest("main") : report.value?.parentElement;
+const unitLists = () => [...(report.value?.querySelectorAll<HTMLElement>(".replay-units") ?? [])];
+const table = () => report.value?.querySelector<HTMLElement>(".table-scroll");
+watch([loading, listLoading, replayBusy], () => {
+  if (!pendingReturn || loading.value || listLoading.value || replayBusy.value) return;
+  const container = scroller(), state = pendingReturn;
+  if (container) container.scrollTop = state.scroll;
+  unitLists().forEach((list, i) => { list.scrollTop = state.unitScroll[i] ?? 0; });
+  const playersTable = table();
+  if (playersTable) playersTable.scrollLeft = state.tableLeft;
+  pendingReturn = null;
+}, { flush: "post" });
+function playReplay(atSeconds?: number) {
+  openReplay({ id: props.id, atSeconds, map: reportMap.value, observer: replayObserver.value, selfId: localId.value, team: selfTeam.value,
+    roster: players.value.map(({ id, team }) => ({ id, team })) }, {
+    scroll: scroller()?.scrollTop ?? 0, profiles: showProfiles.value, expanded: expanded.value, players: [...replayExpanded.value],
+    hiddenCurves: [...hiddenCurves.value], reviewWindow: reviewWindow.value, notesOpen: notes.value?.expanded ?? false,
+    details: [...extraDetails.value], explorer: explorer.value?.snapshot(),
+    unitScroll: unitLists().map(list => list.scrollTop), tableLeft: table()?.scrollLeft ?? 0,
+    journalOpen: !!report.value?.querySelector(".journal-actions .notes[aria-expanded=true]"),
+  });
+}
+function reviewEvent(seconds?: number) {
+  if (replayAvailable.value && validTime(seconds)) playReplay(leadIn(seconds));
+}
+function reviewCurve(minute: number) {
+  if (view.value?.analysis) reviewEvent(curveSecond(minute, view.value.analysis));
+}
+function toggleExtra(id: number | null, event: Event) {
+  if ((event.target as HTMLDetailsElement).open) extraDetails.value.add(id);
+  else extraDetails.value.delete(id);
 }
 function playerColor(id: number): string {
   return playerColors.value.get(id)?.color ?? colors.value.muted;
@@ -232,8 +278,15 @@ function cumulativeValues(values: number[]): [number, number][] {
 }
 
 const curveKeys = computed(() => teamOrder.value.flatMap(team =>
-  ([tr("净出兵"), tr("损失")] as const).map(metric => ({name:`${teamNames[team]} ${metric}`, team, loss:metric === tr("损失")}))));
-const hiddenCurves = ref<string[]>([]);
+  [{ name: tr("{0} 净出兵", teamNames[team]), team, loss: false },
+    { name: tr("{0} 损失", teamNames[team]), team, loss: true }]));
+const hiddenCurves = ref<string[]>(restored?.hiddenCurves ?? []);
+const curves = computed(() => {
+  const analysis = view.value?.analysis;
+  return analysis ? teamOrder.value.map(team => teamCurve(analysis, team)) : [];
+});
+const canSeekCurve = computed(() => !!(replayAvailable.value && view.value?.analysis &&
+  curveSecond(view.value.analysis.minutes, view.value.analysis) && curveKeys.value.some(key => !hiddenCurves.value.includes(key.name))));
 function toggleCurve(key: string) {
   hiddenCurves.value = hiddenCurves.value.includes(key)
     ? hiddenCurves.value.filter(name => name !== key) : [...hiddenCurves.value, key];
@@ -242,16 +295,7 @@ function toggleCurve(key: string) {
 const curveOption = computed<EChartsCoreOption | null>(() => {
   const v = view.value;
   if (!v?.analysis) return null;
-  const { minutes, teams, sorties, players } = v.analysis;
-  const ownerTeam = new Map(players.map(p => [p.id, p.team]));
-  const series = teamOrder.value.flatMap(team => {
-    const deployed = teams.find(t => t.team === team)?.valueByMinute ?? [];
-    const lost = Array<number>(minutes).fill(0);
-    for (const sortie of sorties) {
-      if (sortie.refunded || sortie.deathSecs == null || ownerTeam.get(sortie.player) !== team) continue;
-      const minute = Math.min(Math.floor(sortie.deathSecs / 60), minutes - 1);
-      lost[minute] += sortie.cost;
-    }
+  const series = curves.value.flatMap(({ team, deployed, lost }) => {
     const line = { type:"line", showSymbol:false, color:teamColor(team), emphasis:{focus:"series"} };
     return [
       { ...line, name:tr("{0} 净出兵", teamNames[team]), data:cumulativeValues(deployed), lineStyle:{width:2} },
@@ -272,10 +316,10 @@ const curveOption = computed<EChartsCoreOption | null>(() => {
         return [head, ...rows].join("<br>");
       },
     },
-    xAxis: { type: "value", min: 0, max: v.analysis.minutes, minInterval: 1, ...axisCommon.value, splitLine: { show: false }, axisLabel: { ...axisCommon.value.axisLabel, formatter: tr("{value} 分") } },
+    xAxis: { type: "value", min: 0, max: v.analysis.minutes, minInterval: 1, ...axisCommon.value, splitLine: { show: false }, axisLabel: { ...axisCommon.value.axisLabel, formatter: tr("{value} 分钟") } },
     yAxis: { type: "value", ...axisCommon.value },
     series: series.filter(line => !hiddenCurves.value.includes(line.name)).map((line, index) => {
-      const range = selectedRange.value;
+      const range = reviewWindow.value?.map(minute => minute * 60) ?? selectedRange.value;
       if (index || !range) return line;
       if (range[0] === range[1]) return { ...line, markLine: { silent:true, symbol:"none", label:{show:false},
         lineStyle:{ color:colors.value.fg, width:1 }, data:[{xAxis:range[0] / 60}] } };
@@ -335,7 +379,7 @@ function pendingText(row: StudyRow | null | undefined): string {
 </script>
 
 <template>
-  <section class="card report">
+  <section ref="report" class="card report">
     <div class="row head" :class="{ 'with-actions': $slots.actions }">
       <h2>{{ mapLabel(reportMap ?? "") || (view?.analysis?.mapId != null ? tr("地图 #{0}", view.analysis.mapId) : tr("战报")) }}</h2>
       <slot name="actions"><span class="hint num">{{ tr("对局 ID {0}", id) }}</span></slot>
@@ -406,7 +450,7 @@ function pendingText(row: StudyRow | null | undefined): string {
                     <td class="num">{{ count(p.objectives) }}</td>
                   </tr>
                   <tr v-if="replayExpanded.has(p.id)" :id="`${replayPrefix}-${p.id}`">
-                    <td colspan="5"><ReplayUnitList :units="replayPlayers.get(p.id)?.units ?? []" :targets="targets" /></td>
+                    <td colspan="5"><ReplayUnitList :units="replayPlayers.get(p.id)?.units ?? []" :targets="targets" :available="!!replayAvailable" @review="reviewEvent" /></td>
                   </tr>
                 </template>
               </tbody>
@@ -431,7 +475,7 @@ function pendingText(row: StudyRow | null | undefined): string {
         <div class="replay-actions">
           <template v-if="replayAvailable">
             <a class="button-link" :href="`?tab=replay&replay=${id}${replayObserver == null ? '' : '&observer=' + replayObserver}`"
-              @click.prevent="playReplay">{{ tr("播放回放") }}</a>
+              @click.prevent="playReplay()">{{ tr("播放回放") }}</a>
             <button type="button" :title="replay?.path" :disabled="!!replayBusy" @click="revealReplay">{{ tr("打开文件位置") }}</button>
           </template>
           <button v-else-if="replayAvailable === false" type="button" :disabled="!!replayBusy" @click="downloadReplay">{{ tr("下载回放") }}</button>
@@ -440,9 +484,11 @@ function pendingText(row: StudyRow | null | undefined): string {
       </div>
       <p v-if="replayBusy" class="hint" role="status">{{ replayBusy }}</p>
       <p v-else-if="replayError" class="error" role="alert">{{ replayError }}</p>
-      <details v-for="p in extraReplayPlayers" :key="p.id ?? 'unknown'" class="replay-extra">
+      <ReplayNotes ref="notes" :key="id" :id="id" :initial-open="reportReturn?.notesOpen" :available="!!replayAvailable" @jump="playReplay" />
+      <details v-for="p in extraReplayPlayers" :key="p.id ?? 'unknown'" class="replay-extra"
+        :open="extraDetails.has(p.id)" @toggle="toggleExtra(p.id, $event)">
         <summary>{{ tr("{0} · 单位摧毁明细", replayPlayerName(p)) }}</summary>
-        <ReplayUnitList :units="p.units" :targets="targets" />
+        <ReplayUnitList :units="p.units" :targets="targets" :available="!!replayAvailable" @review="reviewEvent" />
       </details>
     </section>
 
@@ -454,9 +500,12 @@ function pendingText(row: StudyRow | null | undefined): string {
           <i aria-hidden="true" :class="{ dashed:key.loss }" :style="{borderColor:teamColor(key.team)}" />{{ key.name }}
         </button>
       </div>
-      <EChart v-if="curveOption" :option="curveOption" :height="220" :label="tr('双方累计净出兵价值（实线）与损失价值（虚线）')" />
+      <EChart v-if="curveOption" :option="curveOption" :height="220" :label="tr('双方累计净出兵价值（实线）与损失价值（虚线）')"
+        :time-axis="canSeekCurve" @at="reviewCurve" />
+      <ReviewIntervals :key="id" v-model="reviewWindow" :curves="curves" :analysis="view.analysis" :available="!!replayAvailable" @review="reviewEvent" />
 
-      <SortieExplorer :key="view.analysis.matchId" :analysis="view.analysis" :players="players" :teams="teamOrder" :player-color="playerColor" :custom-colors="customEnabled"
+      <SortieExplorer ref="explorer" :initial="reportReturn?.explorer" :available="!!replayAvailable" @review="reviewEvent"
+        :key="view.analysis.matchId" :analysis="view.analysis" :players="players" :teams="teamOrder" :player-color="playerColor" :custom-colors="customEnabled"
         :team-label="teamLabel" :team-color="teamColor" :loading-scores="listLoading" @range="(start, end) => selectedRange = [start, end]" />
       <PlayerClassBars :rows="compositionRows" :teams="teamOrder" :team-color="teamColor" :player-color="playerColor"
         :metric="compositionMetrics[compositionMetric].name" :label="tr('兵种构成')">
@@ -510,7 +559,7 @@ function pendingText(row: StudyRow | null | undefined): string {
               <td class="num">{{ count(p.supplyConsumed) }}<template v-if="p.supplyConsumed != null"> kg</template></td>
               <td class="num">{{ p.sorties }}<span v-if="p.refunded" class="hint">{{ tr("（回收 {0}）", p.refunded) }}</span></td>
               <td class="num">{{ p.dead }}</td>
-              <td class="num">{{ p.lastSpawnSecs != null ? mmss(p.lastSpawnSecs * 1000) : "–" }}</td>
+              <td class="num"><ReviewTime :seconds="p.lastSpawnSecs" :available="!!replayAvailable" @review="reviewEvent" /></td>
             </tr>
             <tr v-if="expanded === p.id" :id="`player-units-${p.id}`" class="units-row">
               <td colspan="11">
@@ -538,7 +587,7 @@ function pendingText(row: StudyRow | null | undefined): string {
                       <td class="num">{{ u.kills }}</td>
                       <td class="num">{{ count(u.damage) }}</td>
                       <td class="num">{{ count(u.value) }}</td>
-                      <td class="num">{{ u.firstSpawnSecs != null ? mmss(u.firstSpawnSecs * 1000) : "–" }}</td>
+                      <td class="num"><ReviewTime :seconds="u.firstSpawnSecs" :available="!!replayAvailable" @review="reviewEvent" /></td>
                     </tr>
                   </tbody>
                 </table>

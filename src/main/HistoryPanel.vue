@@ -11,7 +11,7 @@ import HistoryLogToolbar from "./HistoryLogToolbar.vue";
 import { useHistoryReplayStatus } from "./useHistoryReplayStatus";
 import {
   clearHistoryPlayer, directMatch, historyComparison, historyFilter, historyLimit, historyPageSize as PAGE, historyPlayer,
-  historyQuery as query, historyScroll, openStudyHistory, selectMatch, selectedMatch,
+  historyExpanded as expanded, historyQuery as query, historyScroll, openStudyHistory, selectMatch, selectedMatch,
 } from "./navigation";
 import { activeFilters, lookupId } from "./study/filters";
 import { journalChanged } from "./study/journal";
@@ -29,7 +29,6 @@ const snapshot = useSnapshot();
 const { available: replayIds, directive: vReplayStatus } = useHistoryReplayStatus();
 const filters = ref<InstanceType<typeof StudyFilters>>();
 const results = ref<HTMLElement>();
-const expanded = ref(false);
 const page = shallowRef<StudyPage | null>(null);
 const rows = computed(() => page.value?.rows ?? []);
 const exhausted = computed(() => rows.value.length >= (page.value?.total ?? 0));

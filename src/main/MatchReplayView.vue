@@ -6,13 +6,16 @@ import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
 import { briefingTheme, replayThemes, type ReplayTheme } from "../replay/theme";
 import ReplaySmokeColors from "./ReplaySmokeColors.vue";
+import ReplayNotes from "./ReplayNotes.vue";
+import type { ReplayTarget } from "./navigation";
+import { captureTime, positionReplay } from "./review";
 import { ReplayViewer, type ViewerPalette } from "../replay/viewer";
 import { errorText } from "../shared/engine";
 import { appearanceRevision } from "../shared/skin";
 import type { ReplaySceneFile } from "../shared/bindings/ReplaySceneFile";
 import "./replay-skin.css";
 
-const props = defineProps<{ scene: ReplaySceneFile; observer: number | null; palette: ViewerPalette }>();
+const props = defineProps<{ scene: ReplaySceneFile; target: ReplayTarget | null; observer: number | null; palette: ViewerPalette }>();
 const activeObserver = ref<number | null>(null);
 
 const host = ref<HTMLDivElement | null>(null);
@@ -20,6 +23,13 @@ const error = ref("");
 const selectedSupply = ref<string | null>(null);
 let viewer: ReplayViewer | null = null;
 let revision = 0;
+const ready = ref(false);
+function position(target: ReplayTarget | null) {
+  if (viewer && ready.value) positionReplay(viewer, props.scene.match, target ?? { id: props.scene.match });
+}
+function bookmarkTime() {
+  return viewer && ready.value ? captureTime(viewer) : undefined;
+}
 const mapTheme = shallowRef(briefingTheme);
 const colorHost = shallowRef<HTMLElement | null>(null);
 function setSmokeColors(smoke: ReplayTheme["smoke"]) {
@@ -57,6 +67,7 @@ async function load() {
   if (!viewer) return;
   const request = ++revision;
   error.value = "";
+  ready.value = false;
   activeObserver.value = null;
   viewer.clear("正在整理回放…");
   try {
@@ -65,7 +76,8 @@ async function load() {
       activeObserver.value = viewer.observer;
       // 载入地图期间，调用方可能已切换到同一场回放的另一位玩家。
       if (props.observer !== null && props.observer !== activeObserver.value) setObserver(props.observer);
-      viewer.setPlaying(true);
+      ready.value = true;
+      position(props.target);
     }
   } catch (e) {
     if (request !== revision || !viewer) return;
@@ -93,6 +105,8 @@ onBeforeUnmount(() => {
   viewer = null;
 });
 watch(() => props.scene, () => void load());
+// 同一场的新定位无需重载；载入期间由 load 成功分支读取最新目标。
+watch(() => props.target, target => { if (target?.atSeconds != null) position(target); });
 watch(() => props.palette, palette => viewer?.setPalette(onMap(palette)));
 function setObserver(id: number) {
   if (!viewer) return;
@@ -113,6 +127,8 @@ watch(appearanceRevision, () => {
 
 <template>
   <div class="match-replay">
+    <ReplayNotes v-if="ready" :key="scene.match" :id="scene.match" available :capture="bookmarkTime"
+      @jump="position({ id: scene.match, atSeconds: $event })" />
     <label v-if="palette.playerColors && scene.players.length > 1" class="perspective">
       {{ tr("回放配色视角") }}
       <select :value="activeObserver ?? undefined" :disabled="activeObserver === null" @change="setObserver(Number(($event.target as HTMLSelectElement).value))">
@@ -135,7 +151,7 @@ watch(appearanceRevision, () => {
 .match-replay { margin-top: 10px; }
 .perspective { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .viewer {
-  height: max(380px, calc(100dvh - 200px));
+  height: max(380px, calc(100dvh - 240px));
   border-radius: var(--bax-radius-sm);
   overflow: hidden;
   border: 1px solid var(--bax-border);

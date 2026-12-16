@@ -23,7 +23,7 @@ function component(file, engine, extra = {}) {
   const script = compileScript(parse(source).descriptor, { id: file }).content;
   const compiled = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const exports = {};
-  const modules = { './study/filters': loadTs('../src/main/study/filters.ts'),
+  const modules = { './review': loadTs('../src/main/review.ts'), './study/filters': loadTs('../src/main/study/filters.ts'),
     './study/journal': loadTs('../src/main/study/journal.ts'), '../i18n/vue': i18n, '../shared/report-refresh': reportRefresh, '../shared/player-archive': loadTs('../src/shared/player-archive.ts'), ...extra };
   const composable = { ReportView: 'useMatchReplay', HistoryPanel: 'useHistoryReplayStatus', PlayerDetailView: 'player-fight-sync', PlayerFightArchive: 'player-fight-sync' }[file];
   if (composable) {
@@ -263,7 +263,7 @@ function historyNavigation(query = '', selectedMatch = ref(null)) {
   return {
     selectedMatch, selectMatch(id, direct) { selectedMatch.value = id; directMatch.value = direct; },
     historyComparison: shallowRef(null), historyFilter: shallowRef({ query }), historyPlayer: ref(null), historyQuery: ref(query),
-    historyLimit: ref(100), historyPageSize: 100, historyScroll: ref(0), directMatch,
+    historyLimit: ref(100), historyPageSize: 100, historyExpanded: ref(false), historyScroll: ref(0), directMatch,
   };
 }
 function studyPage(rows, total = rows.length) {
@@ -500,6 +500,8 @@ test('study row or explicit player determines the report and observer even with 
     await flush();
     const state = app._instance.subTree.component.setupState;
     assert.equal(state.result, '胜');
+    state.reviewEvent(44);
+    assert.equal(calls.length, 0, 'missing replay does not navigate');
     state.playReplay();
     perspective.value = 321;
     await flush();
@@ -507,6 +509,47 @@ test('study row or explicit player determines the report and observer even with 
     state.playReplay();
     assert.deepEqual(calls.map(t => [t.id, t.selfId, t.observer, t.team, t.map]),
       [[771, 313, 313, 'bravo', 'Lake'], [771, 313, 321, 'alpha', 'Lake']]);
+    state.replayAvailable = true;
+    state.reviewEvent(null);
+    state.reviewEvent(27);
+    state.playReplay(27);
+    assert.deepEqual(calls.map(t => [t.observer, t.atSeconds]),
+      [[313, undefined], [321, undefined], [321, 17], [321, 27]]);
+  } finally { app.unmount(); }
+});
+
+test('bookmark conflict keeps the captured draft, merges on explicit retry and exports only saved notes', async () => {
+  const files = [];
+  let journal = { revision: 1, favorite: false, note: 'first', queue: 'unknown', tags: [], bookmarks: [] };
+  const panel = component('ReplayNotes', { commands: {
+    matchJournal: async () => journal,
+    saveMatchJournal: async (_, patch) => {
+      if (patch.revision !== journal.revision) throw Error('比赛笔记已更新，请重新读取后再保存');
+      return journal = { ...patch, revision: 3 };
+    },
+  } }, { './study/save': { saveLocal: async (...args) => { files.push(args); return 'saved'; } } });
+  const app = renderer.createApp(panel, { id: 729, available: true, capture: () => 27 });
+  app.mount({});
+  try {
+    await flush();
+    const state = app._instance.setupState;
+    state.mark();
+    state.draft.note = 'my bookmark';
+    journal = { ...journal, revision: 2, note: 'latest', bookmarks: [{ atSeconds: 10, note: 'earlier' }] };
+    await state.save();
+    assert.equal(state.editor.conflict, true);
+    assert.equal(state.draft.note, 'my bookmark');
+    await state.editor.refresh();
+    await state.save();
+    assert.equal(journal.note, 'latest');
+    assert.deepEqual(Array.from(journal.bookmarks, b => [b.atSeconds, b.note]), [[10, 'earlier'], [27, 'my bookmark']]);
+    assert.equal(files.length, 0);
+    state.editor.draft.note = 'unsaved';
+    await state.download();
+    assert.equal(files[0][0], 'notes');
+    assert.match(files[0][1], /latest[\s\S]*0:10.*earlier[\s\S]*0:27.*my bookmark/);
+    assert.doesNotMatch(files[0][1], /unsaved/);
+    state.editor.discard();
   } finally { app.unmount(); }
 });
 

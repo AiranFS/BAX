@@ -6,10 +6,11 @@ import { commands } from "../../shared/engine";
 import type { StudyRow } from "../../shared/bindings/StudyRow";
 import { studyLabels } from "./labels";
 import { useJournal } from "./journal";
+import { reportReturn } from "../navigation";
 
 const props = defineProps<{ id: number; row: StudyRow | null }>();
 const editor = useJournal(() => props.id, commands);
-const expanded = ref(editor.value.dirty);
+const expanded = ref(editor.value.dirty || !!reportReturn.value?.journalOpen);
 const panelId = useId();
 const copied = ref<boolean | null>(null);
 const saved = ref(false);
