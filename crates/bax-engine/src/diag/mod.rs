@@ -10,6 +10,7 @@ mod export;
 mod retention;
 mod sink;
 
+use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -141,6 +142,26 @@ impl DiagConfig {
 
 type FilterHandle = reload::Handle<EnvFilter, Registry>;
 
+/// 仅记录固定操作名、耗时和本进程的工作集；类型中不接收命令参数或用户内容。
+#[derive(Debug, Clone, Copy)]
+pub enum Activity {
+    Startup,
+    Snapshot,
+    History,
+    Career,
+    Profile,
+    Report,
+}
+
+const SAMPLE_LIMIT: usize = 64;
+
+#[derive(Debug, Clone, Copy)]
+struct Sample {
+    action: Activity,
+    elapsed: Duration,
+    working_set_kib: Option<u64>,
+}
+
 /// 诊断日志的句柄：切换档位、刷盘、查看文件位置。丢弃时把缓冲写到磁盘。
 #[derive(Debug)]
 pub struct DiagHandle {
@@ -152,9 +173,41 @@ pub struct DiagHandle {
     sink: SinkWriter,
     config: DiagConfig,
     file_error: Mutex<Option<String>>,
+    samples: Mutex<VecDeque<Sample>>,
 }
 
 impl DiagHandle {
+    /// 只保留最近一个短窗口。关闭诊断时和切换档位共用锁，防止旧样本重新入队。
+    pub fn sample(&self, action: Activity, elapsed: Duration, working_set_kib: Option<u64>) {
+        if let Ok(level) = self.level.lock()
+            && *level != DiagLevel::Off
+            && let Ok(mut samples) = self.samples.lock()
+        {
+            if samples.len() == SAMPLE_LIMIT {
+                samples.pop_front();
+            }
+            samples.push_back(Sample {
+                action,
+                elapsed,
+                working_set_kib,
+            });
+        }
+    }
+
+    /// 在当前运行的诊断包中附带采样，不重复写入磁盘日志。
+    pub fn export(&self, options: &ExportOptions) -> std::io::Result<Exported> {
+        let dir = self
+            .dir()
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "没有写诊断日志"))?;
+        self.flush();
+        let samples: Vec<_> = self
+            .samples
+            .lock()
+            .map(|window| window.iter().copied().collect())
+            .unwrap_or_default();
+        export::with_samples(dir, options, &samples)
+    }
+
     /// 切换档位。档位被锁定时什么也不做，返回 `false`。
     pub fn set_level(&self, level: DiagLevel) -> bool {
         if self.locked {
@@ -177,6 +230,9 @@ impl DiagHandle {
         }
         *current = level;
         if level == DiagLevel::Off {
+            if let Ok(mut samples) = self.samples.lock() {
+                samples.clear();
+            }
             self.flush();
         }
         tracing::info!(target: "bax_engine::diag", level = level.as_str(), "诊断档位已切换");
@@ -327,6 +383,7 @@ pub fn build(config: DiagConfig) -> (impl Subscriber + Send + Sync + 'static, Di
         sink,
         config,
         file_error: Mutex::default(),
+        samples: Mutex::default(),
     };
     if handle.config.level != DiagLevel::Off || env_filter.is_some() {
         handle.start_file(handle.config.level);
@@ -489,6 +546,34 @@ pub fn os_version() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn running_samples_are_bounded_anonymous_and_removed_when_disabled() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut config = DiagConfig::new("unit");
+        config.file_dir = Some(dir.path().to_path_buf());
+        let (subscriber, handle) = build(config);
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::info!(target: "bax_engine::session", player = 103322, "读取");
+            for n in 0..70 {
+                handle.sample(Activity::History, Duration::from_millis(n), Some(3000 + n));
+            }
+            let export = || {
+                let path = handle.export(&ExportOptions::default()).expect("导出").path;
+                std::fs::read_to_string(path).expect("诊断包")
+            };
+            let text = export();
+            let samples: Vec<_> = text.lines().filter(|s| s.starts_with("History ")).collect();
+            assert_eq!(samples.len(), 64);
+            assert_eq!(samples[0], "History 6000 3006");
+            assert_eq!(samples[63], "History 69000 3069");
+            assert!(!text.contains("103322"));
+            assert!(handle.set_level(DiagLevel::Off));
+            handle.sample(Activity::Report, Duration::from_millis(30), None);
+            let off = export();
+            assert!(!off.contains("History ") && !off.contains("Report "));
+        });
+    }
 
     #[test]
     fn standard_hides_debug_and_verbose_shows_it() {
