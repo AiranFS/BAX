@@ -39,7 +39,7 @@ function changeColor(slot: PlayerColorSlot, event: Event) {
 </script>
 <template>
   <section aria-labelledby="report-player-colors">
-    <h3 id="report-player-colors">{{ tr("比赛记录玩家配色") }}</h3>
+    <h2 id="report-player-colors">{{ tr("比赛记录玩家配色") }}</h2>
     <label class="toggle"><input type="checkbox" :checked="customEnabled" :disabled="saving || !snapshot" @change="toggleCustom" />{{ tr("自定义配色") }}</label>
     <p v-if="!customEnabled" class="hint">{{ tr("使用当前皮肤的 Alpha 和 Bravo 队伍颜色。") }}</p>
     <template v-else>

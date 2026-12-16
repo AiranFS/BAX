@@ -101,6 +101,10 @@ async function updateAction(action: () => Promise<void>) {
 const appearance = useSetting(snapshot, "ui.overlay");
 const efficiency = useSetting(snapshot, "ui.efficiency");
 const { group, query, visible, reset } = usePreferences(() => appearance.value.showExperimentalFeatures);
+const categories = computed(() => [
+  ["general", tr("通用")], ["overlay", tr("悬浮窗")], ["players", tr("玩家")],
+  ["appearance", tr("外观")], ["data", tr("数据与诊断")], ["all", tr("全部")],
+] as const);
 const tools = ref<HTMLElement>();
 watch([group, query], () => tools.value?.closest("main")?.scrollTo({ top: 0 }), { flush: "post" });
 async function showUpdate() {
@@ -271,21 +275,24 @@ async function exportDiag() {
 </script>
 
 <template>
-  <div ref="tools" class="preference-tools row filters">
-    <select v-model="group" class="dropdown-trigger" :aria-label="tr('设置分组')">
-      <option value="all">{{ tr("全部") }}</option>
-      <option value="general">{{ tr("通用") }}</option>
-      <option value="overlay">{{ tr("悬浮窗") }}</option>
-      <option value="players">{{ tr("玩家") }}</option>
-      <option value="appearance">{{ tr("外观") }}</option>
-      <option value="data">{{ tr("数据与诊断") }}</option>
-    </select>
-    <input v-model="query" type="search" :aria-label="tr('搜索设置')" :placeholder="tr('搜索设置')" />
-    <button :disabled="!snapshot" @click="$emit('guide')">{{ tr("使用引导") }}</button>
+  <div ref="tools" class="preference-tools">
+    <div class="categories" role="radiogroup" :aria-label="tr('设置分组')">
+      <label v-for="[id, title] of categories" :key="id">
+        <input v-model="group" type="radio" name="settings-group" :value="id" />
+        {{ title }}
+      </label>
+    </div>
+    <div class="row tools-row">
+      <label class="search">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="8" r="5.8" /><path d="M12.3 12.3 18 18" /></svg>
+        <input v-model="query" type="search" :aria-label="tr('搜索设置')" :placeholder="tr('搜索全部设置')" />
+      </label>
+      <button :disabled="!snapshot" @click="$emit('guide')">{{ tr("使用引导") }}</button>
+    </div>
   </div>
-  <div v-if="!visible.size" class="row" role="status">
+  <div v-if="!visible.size" class="row empty-results" role="status">
     {{ tr("没有匹配的设置。") }}
-    <button @click="reset">{{ tr("清除筛选") }}</button>
+    <button @click="query = ''">{{ tr("清除筛选") }}</button>
   </div>
 
   <section v-show="visible.has('language')" class="card language-card">
@@ -303,29 +310,33 @@ async function exportDiag() {
 
   <section v-show="visible.has('startup')" class="card">
     <h2>{{ tr("启动与性能") }}</h2>
-    <label class="row">
-      <input type="checkbox" :checked="efficiency.enabled" :disabled="!snapshot" aria-describedby="efficiency-hint" @change="changeEfficiency" />
-      {{ tr("轻量模式") }}
-    </label>
-    <p id="efficiency-hint" class="hint">{{ tr("减少主窗口在后台的刷新和动画，保留悬浮窗和提醒。") }}</p>
-    <h3>{{ tr("随游戏启动与退出") }}</h3>
-    <label class="row">
-      <input type="checkbox" :checked="gameAutostart" :disabled="autostartBusy" @change="changeAutostart" />
-      {{ tr("启动 Broken Arrow 时打开 BAX") }}
-    </label>
-    <p class="hint">{{ tr("开启后，Windows 登录时会运行轻量监听程序。游戏期间手动退出 BAX 后，下次启动游戏时再打开。") }}</p>
-    <label class="row">
-      <input type="checkbox" :checked="gameLifecycle.exitWithGame" :disabled="!snapshot"
-        @change="run(() => saveSetting(gameLifecycle, 'ui.gameLifecycle', { exitWithGame: ($event.target as HTMLInputElement).checked }))" />
-      {{ tr("退出 Broken Arrow 时关闭 BAX") }}
-    </label>
+    <div class="setting-row">
+      <label>{{ tr("启动 Broken Arrow 时打开 BAX") }}
+        <input type="checkbox" aria-describedby="launch-hint" :checked="gameAutostart" :disabled="autostartBusy" @change="changeAutostart" />
+      </label>
+      <p id="launch-hint" class="hint">{{ tr("开启后，Windows 登录时会运行轻量监听程序。游戏期间手动退出 BAX 后，下次启动游戏时再打开。") }}</p>
+    </div>
+    <div class="setting-row">
+      <label>{{ tr("退出 Broken Arrow 时关闭 BAX") }}
+        <input type="checkbox" :checked="gameLifecycle.exitWithGame" :disabled="!snapshot"
+          @change="run(() => saveSetting(gameLifecycle, 'ui.gameLifecycle', { exitWithGame: ($event.target as HTMLInputElement).checked }))" />
+      </label>
+    </div>
+    <div class="setting-row">
+      <label>{{ tr("轻量模式") }}
+        <input type="checkbox" :checked="efficiency.enabled" :disabled="!snapshot" aria-describedby="efficiency-hint" @change="changeEfficiency" />
+      </label>
+      <p id="efficiency-hint" class="hint">{{ tr("减少主窗口在后台的刷新和动画，保留悬浮窗和提醒。") }}</p>
+    </div>
     <p v-if="lifecycleError" role="alert" class="error">{{ errorText(lifecycleError) }}</p>
   </section>
 
   <section v-show="visible.has('app-update')" v-if="update" id="app-update" class="card" tabindex="-1">
-    <h2>{{ tr("应用更新") }}</h2>
-    <p>BAX {{ update.currentVersion }} · {{ displayLabel(update.build) }}</p>
-    <label v-if="update.canInstall" class="row">
+    <div class="row update-heading">
+      <h2>{{ tr("应用更新") }}</h2>
+      <span class="hint">BAX {{ update.currentVersion }} · {{ displayLabel(update.build) }}</span>
+    </div>
+    <label v-if="update.canInstall" class="auto-update">
       <input type="checkbox" :checked="update.automatic" :disabled="savingUpdateMode" @change="changeUpdateMode" />
       {{ tr("自动更新") }}
     </label>
@@ -347,22 +358,7 @@ async function exportDiag() {
     <details v-if="update.notes"><summary>{{ tr("版本说明") }}</summary><p class="release-notes">{{ update.notes }}</p></details>
   </section>
 
-  <section v-show="visible.has('hotkeys')" class="card">
-    <h2>{{ tr("快捷键") }}</h2>
-    <p class="hint">{{ tr("例如 Ctrl+Alt+B 或 F8。输入和选词键留给输入法；留空可停用该快捷键。") }}</p>
-    <div class="grid">
-      <label for="toggle-overlay">{{ tr("显示 / 隐藏悬浮窗") }}</label>
-      <input id="toggle-overlay" v-model="toggleOverlayKey" type="text" />
-      <label for="toggle-lock">{{ tr("锁定 / 解锁悬浮窗") }}</label>
-      <input id="toggle-lock" v-model="toggleLockKey" type="text" />
-    </div>
-    <div class="row actions">
-      <button class="primary" @click="saveHotkeys">{{ tr("保存快捷键") }}</button>
-    </div>
-    <p v-for="error in status?.hotkeyErrors ?? []" :key="error.action" class="error">{{ hotkeyText(error) }}</p>
-  </section>
-
-  <section v-show="visible.has('overlay-layout')" id="overlay-layout" class="card" aria-labelledby="overlay-settings-heading">
+  <section v-show="visible.has('overlay-window')" id="overlay-window" class="card" aria-labelledby="overlay-settings-heading">
     <h2 id="overlay-settings-heading">{{ tr("悬浮窗") }}</h2>
     <!-- Legacy capture controls are retained for the opt-in build. -->
     <template v-if="status?.windowCaptureAvailable">
@@ -381,7 +377,7 @@ async function exportDiag() {
     </div>
     <p class="hint">{{ tr("只在对局进行中、读到游戏计分栏之后生效，开局前和结束后都是侧栏。解锁悬浮窗后，点它右上角的布局按钮也能切换。") }}</p>
     </template>
-    <h3>{{ tr("窗口") }}</h3>
+    <h3 v-if="status?.windowCaptureAvailable">{{ tr("窗口") }}</h3>
     <div class="grid">
       <label>{{ tr("显示") }}</label>
       <div class="row">
@@ -408,7 +404,10 @@ async function exportDiag() {
       </label>
       </template>
     </div>
-    <h3>{{ tr("尺寸与外观") }}</h3>
+  </section>
+
+  <section v-show="visible.has('overlay-layout')" id="overlay-layout" class="card">
+    <h2>{{ tr("尺寸与外观") }}</h2>
     <div class="grid">
       <label for="overlay-width">{{ tr("窗口宽度") }}</label>
       <div class="row"><input id="overlay-width" type="number" min="280" max="720" :value="appearance.width" @change="changeWidth" /><span class="hint">px</span></div>
@@ -431,7 +430,10 @@ async function exportDiag() {
         </div>
       </template>
     </div>
-    <h3>{{ tr("展开与收起") }}</h3>
+  </section>
+
+  <section v-show="visible.has('overlay-behavior')" id="overlay-behavior" class="card">
+    <h2>{{ tr("展开与收起") }}</h2>
     <div class="grid">
       <label>{{ tr("自动展开") }}</label>
       <label class="check"><input type="checkbox" :checked="appearance.autoExpand" @change="run(() => saveSetting(appearance, 'ui.overlay', { autoExpand: ($event.target as HTMLInputElement).checked }))" />{{ tr("随比赛阶段展开与收起") }}</label>
@@ -442,7 +444,10 @@ async function exportDiag() {
       <label>{{ tr("动效") }}</label>
       <label class="check"><input type="checkbox" :checked="appearance.animations" @change="run(() => saveSetting(appearance, 'ui.overlay', { animations: ($event.target as HTMLInputElement).checked }))" />{{ tr("展开过渡、均分计数与加分动效") }}</label>
     </div>
-    <h3>{{ tr("提醒") }}</h3>
+  </section>
+
+  <section v-show="visible.has('overlay-alerts')" id="overlay-alerts" class="card">
+    <h2>{{ tr("提醒") }}</h2>
     <div class="grid">
       <label>{{ tr("提醒时") }}</label>
       <div class="row">
@@ -464,6 +469,21 @@ async function exportDiag() {
         </label>
       </div>
     </div>
+  </section>
+
+  <section v-show="visible.has('hotkeys')" class="card">
+    <h2>{{ tr("快捷键") }}</h2>
+    <p class="hint">{{ tr("例如 Ctrl+Alt+B 或 F8。输入和选词键留给输入法；留空可停用该快捷键。") }}</p>
+    <div class="grid hotkeys">
+      <label for="toggle-overlay">{{ tr("显示 / 隐藏悬浮窗") }}</label>
+      <input id="toggle-overlay" v-model="toggleOverlayKey" type="text" />
+      <label for="toggle-lock">{{ tr("锁定 / 解锁悬浮窗") }}</label>
+      <input id="toggle-lock" v-model="toggleLockKey" type="text" />
+    </div>
+    <div class="row actions">
+      <button class="primary" @click="saveHotkeys">{{ tr("保存快捷键") }}</button>
+    </div>
+    <p v-for="error in status?.hotkeyErrors ?? []" :key="error.action" class="error">{{ hotkeyText(error) }}</p>
   </section>
 
   <PlayerDisplaySettings v-show="visible.has('player-display')" :saving-experiment="savingExperiment" @forecast="changeExperiment('airPredictionEnabled', $event)" />
@@ -526,7 +546,7 @@ async function exportDiag() {
         </label>
       </div>
     </div>
-    <p class="hint">{{ tr("字号与间距只调整主窗口；悬浮窗的大小用下面“悬浮窗”里的缩放。") }}</p>
+    <p class="hint">{{ tr("字号与间距仅影响主窗口。要调整悬浮窗，请在“悬浮窗”中修改缩放。") }}</p>
     <div class="row actions">
       <button :disabled="isDefaultAppearance(skinSettings)" @click="resetAppearance">{{ tr("恢复默认外观") }}</button>
       <span class="hint">{{ tr("恢复「{0}」的颜色和默认字号、间距", currentSkinName) }}</span>
@@ -554,10 +574,10 @@ async function exportDiag() {
         </div>
       </template>
     </div>
-
-    <ReportColorSettings />
-    <ReplayColorSettings />
   </section>
+
+  <ReportColorSettings v-show="visible.has('report-colors')" class="card" />
+  <ReplayColorSettings v-show="visible.has('replay-colors')" class="card" />
 
   <section v-show="visible.has('logs')" class="card">
     <h2>{{ tr("游戏日志") }}</h2>
@@ -567,7 +587,7 @@ async function exportDiag() {
   <DataHealth v-show="visible.has('data-health')" />
 
   <section v-show="visible.has('data-storage')" id="data-storage" class="card" :aria-busy="!!transferring">
-    <h2>{{ tr("数据") }}</h2>
+    <h2>{{ tr("数据存储与备份") }}</h2>
     <fieldset :disabled="!status?.dataDir || !!transferring">
       <div class="row">
         <span class="path">{{ status?.dataDir ?? "…" }}</span>
@@ -651,21 +671,72 @@ async function exportDiag() {
 
 <style scoped>
 .preference-tools {
-  position: sticky; top: 0; z-index: 1; padding-block: calc(10px * var(--bax-density));
-  background: rgb(var(--bax-bg-rgb)); margin-bottom: calc(6px * var(--bax-density));
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .4rem 1rem;
+  padding-block: calc(6px * var(--bax-density));
+  margin-bottom: calc(14px * var(--bax-density));
+  background: rgb(var(--bax-bg-rgb));
+  border-bottom: 1px solid var(--bax-border);
 }
-.preference-tools select {
-  padding: 5px 28px 5px 8px; max-width: 46%; background-color: var(--bax-surface-2);
-  border: 1px solid var(--bax-border); border-radius: var(--bax-radius-sm);
+.categories { display: flex; flex-wrap: wrap; gap: 0 .3rem; }
+.categories label {
+  position: relative;
+  padding: .55em .75em;
+  cursor: pointer;
+  color: var(--bax-muted);
+  border-bottom: 2px solid transparent;
 }
-.preference-tools input { flex: 1; min-width: 7em; }
-.preference-tools :focus-visible { outline: 2px solid var(--bax-accent); outline-offset: 1px; }
-.card, .card :deep(:focus-visible) { scroll-margin-top: 5rem; }
+.categories input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.categories label:hover { background: var(--bax-surface-2); color: var(--bax-fg); }
+.categories label:has(:checked) { color: var(--bax-accent-text); border-color: var(--bax-accent); font-weight: 600; }
+.categories label:has(:focus-visible), .tools-row :focus-visible { outline: 2px solid var(--bax-accent); outline-offset: 1px; }
+.tools-row { flex: 1 1 20rem; justify-content: flex-end; }
+.search { position: relative; flex: 1; min-width: 11em; max-width: 24em; }
+.search input { width: 100%; padding-left: 2.2em; }
+.search svg {
+  position: absolute; top: 50%; left: .7em; transform: translateY(-50%);
+  width: 1em; fill: none; stroke: var(--bax-muted); stroke-width: 1.6; pointer-events: none;
+}
+@container workspace (max-width: 62rem) {
+  .tools-row { flex-basis: 100%; order: -1; }
+  .search { max-width: none; }
+}
+.empty-results { justify-content: center; padding-block: 2rem; }
+.card, .card :deep(:focus-visible) { scroll-margin-top: 8rem; }
+.setting-row + .setting-row {
+  margin-top: calc(10px * var(--bax-density));
+  padding-top: calc(10px * var(--bax-density));
+  border-top: 1px solid var(--bax-divider);
+}
+.setting-row label, .auto-update {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1em;
+  min-height: 1.8em;
+  cursor: pointer;
+}
+.setting-row input, .auto-update input { width: 1.15em; height: 1.15em; margin: 0; cursor: pointer; }
+.setting-row p { margin: .2em 2rem 0 0; }
+.update-heading { margin-bottom: calc(12px * var(--bax-density)); }
+.update-heading h2 { margin: 0; }
+.auto-update { flex-direction: row-reverse; }
+#app-update p { margin: .45rem 0; }
+#app-update .row:not(.update-heading) { margin-top: .8rem; }
+#app-update summary { cursor: pointer; }
+.grid.hotkeys { max-width: 38rem; }
+#overlay-layout input[type="range"] { flex: 0 1 15rem; min-width: 0; }
+#overlay-layout .num { min-width: 3.4em; text-align: right; }
 .grid > input { min-width: 0; }
 @container workspace (max-width: 540px) {
   .card .grid { grid-template-columns: minmax(0, 1fr); }
   .card .grid > label:not(.check) { font-weight: 600; }
-  .card, .card :deep(:focus-visible) { scroll-margin-top: 7rem; }
+  .card, .card :deep(:focus-visible) { scroll-margin-top: 11rem; }
 }
 #data-storage fieldset { border:0; margin:0; padding:0; min-width:0; }
 #data-storage .row { flex-wrap:wrap; }

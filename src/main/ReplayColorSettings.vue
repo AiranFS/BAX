@@ -50,7 +50,7 @@ function importColors() {
 
 <template>
   <section aria-labelledby="replay-colors-heading">
-    <h3 id="replay-colors-heading">{{ tr("回放与轨迹图配色") }}</h3>
+    <h2 id="replay-colors-heading">{{ tr("回放与轨迹图配色") }}</h2>
     <label class="row">
       {{ tr("配色来源") }}
       <select :value="source" :disabled="saving || !snapshot" @change="selectSource">

@@ -46,3 +46,30 @@ test('existing profiles, active games and uncertain history are left alone', asy
   assert.equal(await shouldOpenGuide(fresh, 'auto', async () => [{}]), false);
   assert.equal(await shouldOpenGuide(fresh, 'auto', async () => { throw new Error('busy'); }), false);
 });
+
+test('search starts across categories, can narrow results and returns to the previous page', () => {
+  const { group, query, visible, reset } = preferences().usePreferences(() => false);
+  assert.equal(group.value, 'general');
+  group.value = 'players';
+  query.value = 'overlay';
+  assert.equal(group.value, 'all');
+  assert.ok(visible.value.has('player-display'));
+  assert.ok(visible.value.has('overlay-layout'));
+  group.value = 'overlay';
+  assert.ok(!visible.value.has('player-display'));
+  query.value = 'overlay opacity';
+  assert.deepEqual([...visible.value], ['overlay-layout']);
+  query.value = '';
+  assert.equal(group.value, 'players');
+  reset();
+  assert.equal(group.value, 'general');
+});
+
+test('search targets individual overlay and color sections', () => {
+  const { findSettings } = preferences();
+  for (const [query, id] of [
+    ['吸附边缘', 'overlay-window'], ['自动展开', 'overlay-behavior'], ['overlay sound', 'overlay-alerts'],
+    ['回放配色', 'replay-colors'], ['比赛记录玩家配色', 'report-colors'],
+  ]) assert.deepEqual([...findSettings('all', query)], [id]);
+  for (const term of ['air prediction', 'forecast']) assert.equal(findSettings('all', term).size, 0);
+});
