@@ -146,6 +146,7 @@ pub fn run() {
             crate::notices::set_ban_monitor,
             crate::notices::ban_history,
             crate::notices::notice_presented,
+            crate::notices::open_notice_link,
             commands::get_game_autostart,
             commands::set_game_autostart,
             commands::refresh_players,

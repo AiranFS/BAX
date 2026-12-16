@@ -23,7 +23,13 @@ type Bulletin = (
     &'static str,
     &'static str,
 );
-const BULLETINS: &[Bulletin] = &[];
+// 首个正式版的信件正文及署名由 SpecialNoticeDialog 按此 ID 排版。
+const BULLETINS: &[Bulletin] = &[(
+    Some("1.0.0"),
+    "release-1.0.0",
+    "🎉 BAX v1.0.0 正式版发布",
+    "BAX 终于迎来了第一个正式版本！",
+)];
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Notice {
@@ -444,6 +450,24 @@ pub fn set_ban_monitor(
     Ok(())
 }
 
+/// 仅允许主窗口打开公告中内置的两个页面。
+#[tauri::command]
+pub fn open_notice_link(window: Window, url: String) -> Result<(), String> {
+    if window.label() != MAIN_LABEL
+        || !matches!(
+            url.as_str(),
+            "https://github.com/JohnJinHM/BAX" | "https://space.bilibili.com/241071743"
+        )
+    {
+        return Err("无效的公告链接".into());
+    }
+    std::process::Command::new("explorer.exe")
+        .arg(url)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn notice_presented(
     window: Window,
@@ -516,6 +540,20 @@ mod tests {
         );
         db.record_match(tracker.current().expect("对局"))?;
         Ok(())
+    }
+
+    #[test]
+    fn first_stable_letter_waits_for_safe_display_and_survives_restart_as_read() {
+        let mut ledger = Ledger::default();
+        assert!(ledger.next("0.7.1", true).is_none());
+        assert!(ledger.next("1.0.0", false).is_none());
+        let letter = ledger.next("1.0.0", true).expect("1.0 release letter");
+        assert_eq!(letter.id, "release-1.0.0");
+        assert!(matches!(letter.body, NoticeBody::Release { .. }));
+        ledger.presented(&letter.id);
+        let restart: Ledger =
+            serde_json::from_value(serde_json::to_value(ledger).expect("save")).expect("load");
+        assert!(restart.next("1.0.0", true).is_none());
     }
 
     #[test]

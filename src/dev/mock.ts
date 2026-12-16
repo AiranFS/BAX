@@ -499,7 +499,9 @@ export function installMock(options: {
   const appStatus = () => ({
     banMonitorEnabled,
     banMonitorAll,
-    notice: demoNotice ? { id: "dev-notice", kind: "bans", checkedAt: 1796853600, players: [[201, "Dune"]] } : null,
+    notice: !demoNotice ? null : params.get("notice") === "1.0.0"
+      ? { id: "release-1.0.0", kind: "release", title: "🎉 BAX v1.0.0 正式版发布", text: "BAX 终于迎来了第一个正式版本！" }
+      : { id: "dev-notice", kind: "bans", checkedAt: 1796853600, players: [[201, "Dune"]] },
     windowCaptureAvailable: false,
     update: { currentVersion: "0.2.0", canInstall: true, automatic: localStorage.getItem("bax.dev.automaticUpdates") !== "false", build: "安装版", state: "available", version: "0.2.1", notes: "预览数据：常用专精与自动更新。", downloaded: 0, total: null, message: "发现新版本 0.2.1" },
     overlayVisible: true,
