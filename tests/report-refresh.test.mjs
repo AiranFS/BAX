@@ -1038,3 +1038,55 @@ test('player batches read only newly visible or invalidated IDs, including missi
     assert.deepEqual({ ...values.value }, { 1: 5, 3: 7, 4: 6 }, 'late batch only fills the still-current player');
   } finally { scope.stop(); }
 });
+
+test('report focus follows the match, keeps sharing personal, and discards stale account baselines', async () => {
+  const row = ref({matchId: 771, selfId: 1, report: {state:'ready'}});
+  const pending = [];
+  const report = component('ReportView', {
+    useSnapshot: () => shallowRef(snapshotData()), archivedReplay: shallowRef(null), errorText: String, commands: {
+      matchReport: async matchId => ({matchId, mode: matchId === 771 ? 'ranked' : 'custom', analysis: {
+        matchId, winner:'alpha', durationSecs:1800, players:[1,2].map(id => ({
+          id, team:id === 1 ? 'alpha' : 'bravo', oldRating:1500, newRating:1520, units:[], sorties:1,
+          composition:[{class:'tank',count:1,value:400},{class:'other',count:1,value:600}],
+          destructionScore:1000*id, lossesScore:0, spawnedScore:6000, deployedValue:3000, objectives:null,
+        })),
+      }}),
+      careerSummary: filter => new Promise(resolve => pending.push({filter,resolve})),
+      matchDestructions: async () => null, hasMatchReplay: async () => false,
+    },
+  }, {
+    './career/model': loadTs('../src/main/career/model.ts'),
+    './report/performance': loadTs('../src/main/report/performance.ts'),
+    './report-chart': { useReportPalette: () => ({ palette: ref({}), customEnabled: ref(false) }) },
+    '../shared/usePlayerValues': { usePlayerValues: () => ref({}) },
+    '../shared/usePlayerRatings': { usePlayerRatings: () => ref({}) },
+  });
+  const app = renderer.createApp({ render: () => h(report, { id:row.value.matchId, row:row.value }) });
+  app.mount({});
+  try {
+    await flush();
+    const state = app._instance.subTree.component.setupState;
+    assert.equal(state.focusPlayer.id,1);
+    assert.equal(state.performance.delta,20);
+    assert.deepEqual([...state.performance.radar.combat],[1500,null,0,200]);
+    assert.equal(state.performance.radar.preferences[3],100);
+    state.focusId = 2;
+    assert.equal(state.performance.tone,'loss');
+    assert.equal(state.personalRadar.combat[0],1500);
+    row.value = {...row.value, matchId:772};
+    await flush();
+    assert.equal(state.focusPlayer.id,1);
+    assert.equal(state.performance.elo,null);
+    assert.equal(state.performance.delta,null);
+    row.value = {...row.value, selfId:2};
+    await flush();
+    assert.equal(state.focusPlayer.id,2);
+    assert.equal(pending.at(-1).filter.accountId,2);
+    assert.equal(pending.at(-1).filter.mode,'ranked');
+    for (const {filter,resolve} of pending.reverse()) resolve({filter,radar:{games:1,combat:[filter.accountId]}});
+    await flush();
+    assert.equal(state.baseline.combat[0],2);
+    state.focusId = 1;
+    assert.equal(state.baseline,null);
+  } finally { app.unmount(); }
+});
