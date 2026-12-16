@@ -17,11 +17,11 @@ SELECT g.id, COALESCE(r.start_time,m.start_at,m.discovered_at) AS played,
            WHEN m.self_team='spectators' OR EXISTS (
                SELECT 1 FROM match_players p WHERE p.match_id=g.id AND p.team='spectators'
            ) THEN 'custom' ELSE 'unknown' END),
-       m.game_version, COALESCE(m.self_id,i.player_id,l.player_id), COALESCE(m.self_team,l.team), i.team_id,
+       m.game_version, COALESCE(m.self_id,i.player_id,l.player_id), l.team, i.team_id,
        r.fetched_at, g.id IN (SELECT id FROM cancelled_matches), q.attempts,q.next_at,q.last_error,
        r.winner,COALESCE(b.is_draw,0),i.unit_ids,i.rating_before,i.rating_after,i.rating_delta,
        i.kills,i.losses,i.objectives,i.supplied_allies,i.destruction_score,i.loss_score,i.spawned_score,
-       j.body
+       j.body,m.self_team
 FROM ids g
 LEFT JOIN matches m ON m.id=g.id
 LEFT JOIN match_reports r ON r.match_id=g.id

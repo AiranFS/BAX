@@ -406,6 +406,102 @@ fn study_mixed_sources_match_the_report_perspective() -> bax_store::Result<()> {
     Ok(())
 }
 
+#[test]
+fn study_spectator_in_either_log_source_survives_a_partial_second_write() -> bax_store::Result<()> {
+    let mut db = Store::open_in_memory()?;
+    for (id, first, second) in [
+        (80, Team::Alpha, Team::Spectators),
+        (81, Team::Spectators, Team::Alpha),
+    ] {
+        local(&mut db, id, Some(31), first)?;
+        local(&mut db, id, None, second)?;
+        remote(&mut db, id, Some(t(100)), Some(Team::Alpha))?;
+        let f = StudyFilter {
+            mode: Some(MatchMode::Custom),
+            ..Default::default()
+        }
+        .career();
+        let summary = StudyCache::default().load(&db, &f)?.summary(&f, never);
+        assert_eq!((summary.totals.total, summary.coverage.total), (0, 0));
+        let view = crate::postmatch::load_view(&db, MatchId(id), &Default::default())
+            .expect("report")
+            .expect("view");
+        assert_eq!(view.self_team, Some(Team::Spectators));
+        assert!(view.spectators.iter().any(|p| p.id == PlayerId(31)));
+        assert!(
+            view.analysis
+                .expect("analysis")
+                .players
+                .iter()
+                .all(|p| p.id != PlayerId(31))
+        );
+    }
+    let history = StudyFilter::default();
+    let rows = StudyCache::default()
+        .load(&db, &history)?
+        .export(&history, never);
+    assert_eq!(rows.len(), 2);
+    assert!(
+        rows.iter()
+            .all(|r| r.self_team == Some(Team::Spectators) && r.won.is_none())
+    );
+    Ok(())
+}
+
+#[test]
+fn study_null_team_uses_the_log_but_omitted_team_is_alpha() -> bax_store::Result<()> {
+    let mut db = Store::open_in_memory()?;
+    for (id, actor, expected) in [
+        (82, serde_json::json!({"TeamId":null}), Team::Bravo),
+        (83, serde_json::json!({}), Team::Alpha),
+    ] {
+        local(&mut db, id, Some(31), Team::Bravo)?;
+        let raw=serde_json::json!({"matchInfo":{"WinnerTeam":1,"Data":{"31":actor,"42":{"TeamId":1},"53":{"TeamId":null,"SupplyPointsConsumed":25}}}}).to_string();
+        db.save_report(
+            MatchId(id),
+            &raw,
+            ReportMeta {
+                winner: Some(Team::Bravo),
+                ..Default::default()
+            },
+            t(100),
+        )?;
+        let f = StudyFilter {
+            query: Some(id.to_string()),
+            ..Default::default()
+        }
+        .career();
+        let rows = StudyCache::default().load(&db, &f)?.export(&f, never);
+        assert_eq!(rows[0].self_team, Some(expected));
+        assert_eq!(rows[0].won, Some(expected == Team::Bravo));
+        let view = crate::postmatch::load_view(&db, MatchId(id), &Default::default())
+            .expect("report")
+            .expect("view");
+        assert_eq!(view.self_team, Some(expected));
+        assert!(
+            view.supply.iter().all(|p| p.id != 53),
+            "无队伍证据的成员不归入 Alpha"
+        );
+        let analysis = view.analysis.expect("analysis");
+        assert_eq!(
+            analysis
+                .players
+                .iter()
+                .find(|p| p.id == PlayerId(53))
+                .expect("unknown")
+                .team,
+            None
+        );
+        let seat = analysis
+            .players
+            .iter()
+            .find(|p| p.id == PlayerId(31))
+            .expect("self");
+        assert_eq!(seat.team, Some(expected));
+    }
+    Ok(())
+}
+
 /// cargo test -p bax-engine --lib study_benchmark -- --ignored --nocapture
 #[test]
 #[ignore = "使用临时库构造 50,000 场战报并测量热读 P95"]

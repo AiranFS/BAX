@@ -1,5 +1,5 @@
 -- 和 index-units.sql 使用同一玩家 ID。只投影实际出现的数值，不以零替代缺失快照。
-WITH people AS (
+WITH people AS MATERIALIZED (
     SELECT COALESCE(p.value ->> '$.Id',CAST(p.key AS INTEGER)) AS id,p.value AS data
     FROM json_each(CASE WHEN json_valid(?2) THEN ?2 END, '$.matchInfo.Data') p
     WHERE p.type='object' AND (p.value ->> '$.Id' IS NOT NULL OR CAST(CAST(p.key AS INTEGER) AS TEXT)=trim(p.key))

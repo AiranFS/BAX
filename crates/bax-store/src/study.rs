@@ -142,6 +142,67 @@ mod tests {
     }
 
     #[test]
+    fn study_v17_projects_each_players_ratings_in_one_scan() -> crate::Result<()> {
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().join("multi.db");
+        let mut data = serde_json::Map::new();
+        let units = (0..75)
+            .map(|i| {
+                (
+                    i.to_string(),
+                    serde_json::json!({"Id":4,"SpawnTime":i+100,"OptionIds":[1,2,3]}),
+                )
+            })
+            .collect::<serde_json::Map<_, _>>();
+        for i in 0..10 {
+            let mut player =
+                serde_json::json!({"OldRating":1200+i,"NewRating":1210+i,"UnitData":units});
+            if i % 2 == 1 {
+                player["Id"] = (41 + i).into();
+            }
+            data.insert(
+                if i % 2 == 0 {
+                    (41 + i).to_string()
+                } else {
+                    format!("slot{i}")
+                },
+                player,
+            );
+        }
+        let raw = serde_json::json!({"matchInfo":{"Data":data}}).to_string();
+        {
+            let old = db::open(Some(&path), &MIGRATIONS[..17], false)?;
+            old.execute(
+                "INSERT INTO match_reports(match_id,raw,fetched_at) VALUES (701,?1,1)",
+                [&raw],
+            )?;
+            old.execute("INSERT INTO report_modes VALUES (701,'ranked')", [])?;
+            for i in 0..10 {
+                old.execute("INSERT INTO report_player_units(match_id,player_id,team_id,unit_ids) VALUES (701,?1,0,'[4]')",[41+i])?;
+            }
+        }
+        let db = Store::open(&path)?;
+        for i in 0..10 {
+            let rows = db.match_ratings(PlayerId(41 + i))?;
+            assert_eq!(
+                (rows[0].before, rows[0].after),
+                (Some(1200.0 + i as f64), Some(1210.0 + i as f64))
+            );
+        }
+        // 同一份大 JSON 按人反复扫描会显著拖慢迁移；用打包版 SQLite 的计划验证，避免定时断言。
+        let plan = db
+            .conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {RATINGS}"))?
+            .query_map(params![701, raw], |r| r.get::<_, String>(3))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        assert!(
+            plan.iter().any(|s| s.contains("MATERIALIZE people")),
+            "{plan:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn study_profile_ratings_are_read_from_the_index() -> crate::Result<()> {
         let mut db = Store::open_in_memory()?;
         db.save_report(

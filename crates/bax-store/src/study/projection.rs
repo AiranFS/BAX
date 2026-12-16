@@ -50,12 +50,15 @@ pub struct StudyMember {
 fn player_id(id: i64) -> PlayerId {
     PlayerId(id_from_db(id))
 }
-fn side(row: &Row<'_>, log: usize, report: usize) -> Result<Option<Team>> {
-    let from_log = row
-        .get::<_, Option<String>>(log)?
+fn logged_team(row: &Row<'_>, index: usize) -> Result<Option<Team>> {
+    row.get::<_, Option<String>>(index)?
         .as_deref()
         .map(team_from_db)
-        .transpose()?;
+        .transpose()
+}
+
+fn side(row: &Row<'_>, log: usize, report: usize) -> Result<Option<Team>> {
+    let from_log = logged_team(row, log)?;
     let team = row
         .get::<_, Option<i64>>(report)?
         .and_then(Team::from_api_id);
@@ -72,7 +75,8 @@ pub fn merged_team(log: Option<Team>, report: Option<Team>) -> Option<Team> {
 }
 
 fn game(row: &Row<'_>) -> Result<StudyGame> {
-    let self_team = side(row, 10, 11)?;
+    // 分次写入可能只更新名单或摘要之一，两份日志证据都要参与观战判断。
+    let self_team = merged_team(logged_team(row, 31)?, side(row, 10, 11)?);
     let report = if let Some(at) = row.get::<_, Option<i64>>(12)? {
         ReportState::Ready {
             fetched_at: Timestamp::from_millis(at),
@@ -207,9 +211,14 @@ impl Store {
                 .flatten();
                 let name = names.next();
                 let aliases = names.filter(|n| Some(n) != name.as_ref()).collect();
+                let id = player_id(member.get(0)?);
                 game.members.push(StudyMember {
-                    id: player_id(member.get(0)?),
-                    team: side(member, 1, 2)?,
+                    id,
+                    team: if Some(id) == game.self_id {
+                        game.self_team
+                    } else {
+                        side(member, 1, 2)?
+                    },
                     name,
                     aliases,
                 });

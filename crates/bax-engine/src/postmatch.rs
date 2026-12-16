@@ -105,7 +105,12 @@ fn refund_in_match(time: Option<i64>, spawn: Option<i64>, end: Option<i64>) -> O
     })
 }
 
-fn report_input(id: MatchId, info: &MatchInfo, version: Option<&str>) -> ReportInput {
+fn report_input(
+    id: MatchId,
+    info: &MatchInfo,
+    version: Option<&str>,
+    teams: &BTreeMap<PlayerId, Team>,
+) -> ReportInput {
     // The compact records are on recipients, including people who handed the unit back.
     let mut received = HashMap::<_, Vec<_>>::new();
     for (recipient, player) in info.players() {
@@ -113,14 +118,14 @@ fn report_input(id: MatchId, info: &MatchInfo, version: Option<&str>) -> ReportI
             received
                 .entry(key)
                 .or_default()
-                .push((recipient, player.team(), copy));
+                .push((recipient, teams.get(&recipient), copy));
         }
     }
     let players = info
         .players()
         .map(|(pid, p)| PlayerInput {
             name: p.name.clone(),
-            team: p.team(),
+            team: teams.get(&pid).copied(),
             old_rating: p.old_rating,
             new_rating: p.new_rating,
             spawned_score: p.total_spawned_unit_score,
@@ -151,7 +156,8 @@ fn report_input(id: MatchId, info: &MatchInfo, version: Option<&str>) -> ReportI
                             .flatten()
                             .filter(|(other, team, copy)| {
                                 *other != pid
-                                    && *team == p.team()
+                                    && team.is_some()
+                                    && *team == teams.get(&pid)
                                     && copy.id == u.id
                                     && copy
                                         .spawn_time
@@ -221,6 +227,7 @@ pub(crate) fn load_view(
         report: stored,
         mode,
         units: deployed,
+        mut teams,
     }) = store.indexed_report(id).map_err(|e| e.to_string())?
     else {
         return Ok(None);
@@ -233,12 +240,30 @@ pub(crate) fn load_view(
 
     let record = store.match_record(id).map_err(|e| e.to_string())?;
     let roster = store.match_players(id).map_err(|e| e.to_string())?;
+    // 名单和摘要可能来自同局不同次写入。三处证据中任一明确观战均保留；
+    // 参赛者按索引队伍、日志名单、日志摘要顺序补齐缺失数据。
+    for member in &roster {
+        if let Some(team) = merged_team(member.team, teams.get(&member.player).copied()) {
+            teams.insert(member.player, team);
+        }
+    }
+    let self_id = record.as_ref().and_then(|m| m.self_id);
+    let self_team = merged_team(
+        record.as_ref().and_then(|m| m.self_team),
+        self_id.and_then(|id| teams.get(&id).copied()),
+    );
+    if let (Some(id), Some(team)) = (self_id, self_team) {
+        teams.insert(id, team);
+    }
     let mut spectators: BTreeMap<_, _> = info
         .players()
-        .filter(|(_, p)| p.team() == Some(Team::Spectators))
+        .filter(|(id, _)| teams.get(id) == Some(&Team::Spectators))
         .map(|(id, p)| (id, p.name.clone()))
         .collect();
-    for p in roster.iter().filter(|p| p.team == Some(Team::Spectators)) {
+    for p in roster
+        .iter()
+        .filter(|p| teams.get(&p.player) == Some(&Team::Spectators))
+    {
         let name = spectators.entry(p.player).or_default();
         if name.is_none() {
             *name = p.log_name.clone();
@@ -258,17 +283,7 @@ pub(crate) fn load_view(
             }
         }
     }
-    let self_id = record.as_ref().and_then(|m| m.self_id);
-    let my_log_team = record.as_ref().and_then(|m| m.self_team).or_else(|| {
-        roster
-            .iter()
-            .find(|r| Some(r.player) == self_id)
-            .and_then(|r| r.team)
-    });
-    let my_report_team = info
-        .players()
-        .find(|(id, _)| Some(*id) == self_id)
-        .and_then(|(_, p)| p.team());
+
     let mut view = MatchReportView {
         is_draw: info.winner_team == Some(101) && info.victory_level == Some(40),
         match_id: id,
@@ -283,7 +298,7 @@ pub(crate) fn load_view(
         supply: Vec::new(),
         map: record.as_ref().and_then(|m| m.map.clone()),
         self_id,
-        self_team: merged_team(my_log_team, my_report_team),
+        self_team,
         fetched_at: stored.fetched_at,
     };
     if !matches!(mode, crate::MatchMode::Ranked | crate::MatchMode::Custom) {
@@ -295,7 +310,7 @@ pub(crate) fn load_view(
             .and_then(|record| record.game_version.as_deref())
     });
     let kinds = unit_catalog::kinds(version);
-    let mut input = report_input(id, &info, version);
+    let mut input = report_input(id, &info, version, &teams);
     let online = crate::replay::cached_unit_values(store, id)?;
     let match_end = input.end_time.filter(|&t| t > 0);
     for p in &mut input.players {
@@ -336,11 +351,6 @@ pub(crate) fn load_view(
                     .filter(|&at| match_end.is_none_or(|end| at <= end));
             }
         }
-        let logged = roster
-            .iter()
-            .find(|r| r.player == p.id)
-            .and_then(|r| r.team);
-        p.team = merged_team(logged, p.team);
     }
     input.players.retain(|p| p.team != Some(Team::Spectators));
     if mode == crate::MatchMode::Ranked {
@@ -447,7 +457,12 @@ mod tests {
             }}}}),
         )
         .expect("测试战报");
-        let input = report_input(MatchId(1), &info, None);
+        let input = report_input(
+            MatchId(1),
+            &info,
+            None,
+            &[(PlayerId(1), Team::Alpha)].into(),
+        );
         let ends: BTreeMap<_, _> = input.players[0]
             .units
             .iter()
@@ -648,7 +663,11 @@ mod tests {
             .expect("战报")
             .match_info
             .expect("有内容");
-        let input = report_input(MatchId(1), &info, None);
+        let teams = info
+            .players()
+            .filter_map(|(id, p)| p.team().map(|t| (id, t)))
+            .collect();
+        let input = report_input(MatchId(1), &info, None, &teams);
         assert!(!input.players.is_empty());
         let analysis = report::analyze(&input, unit_catalog::kinds(None));
         assert_eq!(analysis.players.len(), input.players.len());

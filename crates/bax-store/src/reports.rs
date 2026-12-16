@@ -52,6 +52,8 @@ pub struct IndexedReport {
     pub report: StoredRaw,
     pub mode: MatchMode,
     pub units: BTreeMap<PlayerId, BTreeSet<i64>>,
+    /// 复用归档时的队伍投影：TeamId 缺键为 Alpha，显式 null 或非法值未知。
+    pub teams: BTreeMap<PlayerId, Team>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
@@ -651,12 +653,17 @@ impl Store {
         };
         let mode = self.report_mode(id)?.unwrap_or(MatchMode::Unknown);
         let mut stmt = self.conn.prepare_cached(
-            "SELECT player_id, unit_ids FROM report_player_units WHERE match_id = ?1",
+            "SELECT player_id, unit_ids, team_id FROM report_player_units WHERE match_id = ?1",
         )?;
         let mut rows = stmt.query([id_to_db(id.get())])?;
         let mut players = BTreeMap::new();
+        let mut teams = BTreeMap::new();
         while let Some(row) = rows.next()? {
-            players.insert(PlayerId(id_from_db(row.get(0)?)), indexed_units(row)?);
+            let id = PlayerId(id_from_db(row.get(0)?));
+            players.insert(id, indexed_units(row)?);
+            if let Some(team) = row.get::<_, Option<i64>>(2)?.and_then(Team::from_api_id) {
+                teams.insert(id, team);
+            }
         }
         drop(rows);
         tx.commit()?;
@@ -664,6 +671,7 @@ impl Store {
             report,
             mode,
             units: players,
+            teams,
         }))
     }
     pub fn report_cancelled(&self, id: MatchId) -> Result<bool> {
