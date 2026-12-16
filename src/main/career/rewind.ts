@@ -13,7 +13,18 @@ export function useRewind(summary: Ref<CareerSummary | null>, read: typeof comma
   const failed = ref(false);
   const loading = ref(false);
   let running: Promise<CareerSummary> | undefined;
-  watch(summary, () => { cursor.value = null; }, { flush: "sync" });
+  // 同一范围的归档刷新可能插入更早的比赛，按比赛和赛前/赛后定位，避免沿用旧下标。
+  watch(summary, (current, previous) => {
+    if (cursor.value == null) return;
+    const a = previous?.filter, b = current?.filter;
+    if (!previous || !a || !b || a.accountId !== b.accountId || a.from !== b.from || a.to !== b.to) {
+      cursor.value = null;
+      return;
+    }
+    const old = eloSeries(previous.ratings)[cursor.value];
+    const index = points.value.findIndex(p => p.matchId === old?.matchId && p.phase === old.phase);
+    cursor.value = index >= 0 && index < points.value.length - 1 ? index : null;
+  }, { flush: "sync" });
   watch([summary, point], async ([current, stop], _, cleanup) => {
     failed.value = false;
     loading.value = !!stop;

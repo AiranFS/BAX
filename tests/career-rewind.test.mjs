@@ -74,3 +74,34 @@ test('peer annotations preserve strict wins at either end and omit absent sample
   assert.equal(peerPercent({beaten:1,players:301}), '<1%');
   assert.equal(peerPercent({beaten:5,players:5}), '100%');
 });
+
+test('background refresh tracks the same match and phase, changes of scope or missing matches reset it', async () => {
+  const { useRewind } = loadTs('../src/main/career/rewind.ts');
+  const scope = effectScope(), summary = shallowRef(fixture());
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  try {
+    const r = scope.run(() => useRewind(summary, async filter => ({ filter })));
+    r.cursor.value = 2;
+    await tick();
+    summary.value = fixture();
+    await tick();
+    assert.equal(r.cursor.value, 2);
+    const updated = fixture();
+    updated.ratings.unshift({ matchId: 4, at: 11, before: 1999, after: 2002 });
+    updated.ratings[2].at = 31;
+    summary.value = updated;
+    await tick();
+    assert.equal(r.cursor.value, 3);
+    assert.equal(r.point.value.matchId, 2);
+    assert.equal(r.past.value.filter.to, 31);
+    summary.value = { ...updated, ratings: updated.ratings.filter(p => p.matchId !== 2) };
+    await tick();
+    assert.equal(r.cursor.value, null);
+    assert.equal(r.past.value, null);
+    r.cursor.value = 1;
+    await tick();
+    summary.value = { ...updated, filter: { ...updated.filter, from: 9 } };
+    await tick();
+    assert.equal(r.cursor.value, null);
+  } finally { scope.stop(); }
+});
