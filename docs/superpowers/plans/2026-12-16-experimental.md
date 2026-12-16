@@ -10,7 +10,7 @@
 ## Global Constraints
 
 - 仅在 experimental；保留正式版和原 WIP；无发布、外部上传、#16 改动或新检测规则。
-- 中文文档、简中/英文 UI、全部 6 套皮肤。保留显式数据路径、便携版、单场自定义/PvE；默认统计只计本人可确认排位。
+- 中文文档、简中/英文 UI、全部 6 套皮肤。保留显式数据路径、便携版、单场自定义/PvE；默认统计只计本人可确认排位，包括本人参赛的纯远端已归档战报，按比赛 ID 合并本机日志去重；所有下钻、翻页、汇总、导出与观察者视角一致。
 - 遵守 CLAUDE.md；ts-rs 用 npm run bindings 生成。临时库与虚构数据；当前分支逐任务按路径提交。
 
 ## Review Focus
@@ -29,12 +29,12 @@
 
 ### Task 2: 统一比赛查询与存储
 - [ ] `crates/bax-store/src/study.rs`、`crates/bax-engine/src/study.rs` 写临时库测试：`assert_eq!(total,121); assert_eq!(rows.len(),100);` 叠加模式、时间 [from,to)、地图/专精/阵营、同场玩家关系、胜负、版本、回放、收藏、标签；重复保存和重开后书签、备注保留，统计隔离不同账号与旁观。先跑 `cargo test -p bax-engine -p bax-store study` 看失败。
-- [ ] 在上述文件及 `store.rs`、`lib.rs`、`engine.rs`、`src-tauri/src/commands.rs`、`app.rs` 接通 `StudyFilter → StudyPage` 与 `StudyFilter → CareerSummary`、按 MatchId 读写 `MatchJournal`。记录明确的单排/组排或未知。统一投影、全量聚合后分页；生成绑定，接 `src/shared/engine.ts`。
+- [ ] 在上述文件及 `store.rs`、`lib.rs`、`engine.rs`、`src-tauri/src/commands.rs`、`app.rs` 接通 `StudyFilter → StudyPage` 与 `StudyFilter → CareerSummary`、按 MatchId 读写 `MatchJournal`。记录明确的单排/组排或未知。统一投影、全量聚合后分页；测试本人远端战报、重复来源、他人比赛、缺失日期及本人队伍推导；生成绑定，接 `src/shared/engine.ts`。
 - [ ] 跑同组测试与合成 100/1k/10k/50k 基准，记录查询和分页 P95；提交 `feat(study): 统一个人战绩与对局筛选`。
 
 ### Task 3: 个人战绩和比赛工作区
 - [ ] `tests/study.test.mjs` 测 `assert.deepEqual(restoredFilter, originalFilter)`、跨日、延期响应、空样本和 CSV 注入；先跑 `node --test tests/study.test.mjs` 看失败。
-- [ ] `src/main/navigation.ts`、`MainApp.vue`、`CareerPanel.vue`、`HistoryPanel.vue`、`src/dev/mock.ts`、`src/i18n/en.json`：消费 Task 2 接口；新增 career 页、样本下钻、日期/分类趋势、共同战绩、连续记录、筛选、摘要、收藏备注、复制、全量 CSV、两场对比和默认匿名的本地分享图，保留旧入口。验证上一步测试和 `npm run typecheck`，提交 `feat(ui): 独立战绩页与历史数据探索`。
+- [ ] `src/main/navigation.ts`、`MainApp.vue`、`CareerPanel.vue`、`HistoryPanel.vue`、`src/dev/mock.ts`、`src/i18n/en.json`：消费 Task 2 接口；远端战报标明来源，打开战报补齐本人视角；新增 career 页、样本下钻、日期/分类趋势、共同战绩、连续记录、筛选、摘要、收藏备注、复制、全量 CSV、两场对比和默认匿名的本地分享图，保留旧入口。验证上一步测试和 `npm run typecheck`，提交 `feat(ui): 独立战绩页与历史数据探索`。
 
 ### Task 4: 定点回放与笔记
 - [ ] `tests/review.test.mjs`：`assert.equal(leadIn(4),0); assert.equal(leadIn(27),17)`，空时刻、窗口边缘、对局切换与书签无提前量。运行 `node --test tests/review.test.mjs` 看失败。
