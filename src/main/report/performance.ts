@@ -4,6 +4,12 @@ import type { PlayerReport } from "../../shared/bindings/PlayerReport";
 import { combatAxes, preferenceAxes } from "../../shared/player-analysis";
 import type { PerformanceStats, RadarValues } from "../career/performance";
 
+// 与归档索引一致：有出兵记录的玩家未占点时，战报可省略 ObjectivesCaptured。
+// 没有任何出兵数据时保留未知，避免把空记录算进队伍均值。
+export function captureCount(p: PlayerReport) {
+  return p.objectives ?? (p.sorties > 0 || p.spawnedScore != null ? 0 : null);
+}
+
 // 单场使用官方汇总；即使缺少逐次出兵记录，仍可按实际时长折算。
 export function matchRadar(p: PlayerReport, seconds: number | null): RadarValues {
   const values = preferenceAxes.map(axis => p.composition.find(c => c.class === axis.key)?.value ?? 0);
@@ -13,7 +19,7 @@ export function matchRadar(p: PlayerReport, seconds: number | null): RadarValues
   const efficiency = seconds != null && seconds > 0 && p.spawnedScore != null && p.spawnedScore >= 0
     ? p.spawnedScore * 60 / seconds : null;
   return {
-    combat: [per45(p.destructionScore), p.objectives, per45(p.lossesScore), efficiency],
+    combat: [per45(p.destructionScore), captureCount(p), per45(p.lossesScore), efficiency],
     preferences: values.map(value => total > 0 ? value * 100 / total : null),
   };
 }
@@ -34,7 +40,7 @@ export function teamRadar(players: PlayerReport[], seconds: number | null): Rada
 export function matchPerformance(p: PlayerReport, view: MatchReportView) {
   const stats: PerformanceStats = {
     destructionScore: p.destructionScore, lossScore: p.lossesScore, spawnedScore: p.spawnedScore,
-    kills: p.destruction, losses: p.losses, objectives: p.objectives, suppliedAllies: p.supplyByAllies,
+    kills: p.destruction, losses: p.losses, objectives: captureCount(p), suppliedAllies: p.supplyByAllies,
   };
   const winner = view.analysis?.winner;
   const tone: "neutral" | "win" | "loss" = view.isDraw || (winner !== "alpha" && winner !== "bravo") ? "neutral"

@@ -1074,7 +1074,9 @@ test('report opens with both teams and drill-down preserves the owner for shares
     assert.ok(state.focusPlayer == null);
     state.focusId = 1;
     assert.equal(state.performance.delta,20);
-    assert.deepEqual([...state.performance.radar.combat],[1500,null,0,200]);
+    assert.deepEqual([...state.performance.radar.combat],[1500,0,0,200]);
+    assert.equal(state.performance.stats.objectives,0);
+    assert.equal(state.personalRadar.combat[1],0);
     assert.equal(state.performance.radar.preferences[3],100);
     state.inspectPlayer(1);
     assert.ok(state.focusPlayer == null);

@@ -9,7 +9,7 @@ import { computed, ref, useId, watch } from "vue";
 import type { StudyRow } from "../shared/bindings/StudyRow";
 import type { MatchReportView } from "../shared/bindings/MatchReportView";
 import ReportPerformance from "./report/ReportPerformance.vue";
-import { matchPerformance, matchRadar } from "./report/performance";
+import { captureCount, matchPerformance, matchRadar } from "./report/performance";
 import MatchTeamOverview from "./MatchTeamOverview.vue";
 import PlayerClassBars, { type ClassBarRow } from "./PlayerClassBars.vue";
 import type { PlayerReport } from "../shared/bindings/PlayerReport";
@@ -427,15 +427,28 @@ function pendingText(row: StudyRow | null | undefined): string {
           </select>
         </div>
         <ReportPerformance :analysis="view.analysis" :teams="teamOrder" :team-color="teamColor" :team-label="teamLabel"
-          :player="focusPlayer" :performance="performance" :draw="view.isDraw" />
+          :player="focusPlayer" :performance="performance" />
       </div>
       <div class="teams">
         <div v-for="team in teamOrder" :key="team" class="team" :style="{ borderTopColor: teamColor(team) }">
           <template v-for="t in view.analysis.teams.filter((x) => x.team === team)" :key="t.team">
-            <div class="row">
+            <div class="team-heading">
               <strong>{{ teamLabel(team) }}</strong>
               <span class="hint">{{ tr("{0} 人 · 平均 ELO {1}", t.players, rating(t.avgRating)) }}</span>
+              <span class="team-score num">
+                <span v-if="view.isDraw" class="hint">{{ tr("平局") }}</span>
+                <span v-else-if="t.won != null" class="hint">{{ t.won ? tr("获胜") : tr("失败") }}</span>
+                <strong v-if="t.points != null">{{ tr("{0} 分", count(t.points)) }}</strong>
+              </span>
             </div>
+            <dl class="team-totals num">
+              <div><dt>{{ tr("摧毁分") }}</dt><dd>{{ count(t.destructionScore) }}</dd></div>
+              <div><dt>{{ tr("损失分") }}</dt><dd>{{ count(t.lossesScore) }}</dd></div>
+              <div><dt>{{ tr("出兵价值") }}</dt><dd>{{ count(t.deployedValue) }}</dd></div>
+              <div><dt>{{ tr("击毁 / 损失") }}</dt><dd>{{ count(t.destruction) }} / {{ count(t.losses) }}</dd></div>
+              <div><dt>{{ tr("占点") }}</dt><dd>{{ count(t.objectives) }}</dd></div>
+              <div><dt>{{ tr("补给消耗") }}</dt><dd>{{ count(t.supplyConsumed) }} kg</dd></div>
+            </dl>
             <table v-if="t.players" class="team-stats" :aria-label="tr('{0}玩家战绩', teamLabel(team))">
               <thead>
                 <tr>
@@ -468,7 +481,7 @@ function pendingText(row: StudyRow | null | undefined): string {
                     <td class="num">{{ count(p.destructionScore) }}</td>
                     <td class="num">{{ count(p.lossesScore) }}</td>
                     <td class="num">{{ ratio(p.destructionScore != null && p.lossesScore != null && p.lossesScore > 0 ? p.destructionScore / p.lossesScore : null) }}</td>
-                    <td class="num">{{ count(p.objectives) }}</td>
+                    <td class="num">{{ count(captureCount(p)) }}</td>
                   </tr>
                   <tr v-if="replayExpanded.has(p.id)" :id="`${replayPrefix}-${p.id}`">
                     <td colspan="5"><ReplayUnitList :units="replayPlayers.get(p.id)?.units ?? []" :targets="targets" :available="!!replayAvailable" @review="reviewEvent" /></td>
@@ -574,7 +587,7 @@ function pendingText(row: StudyRow | null | undefined): string {
               <td class="num">{{ count(p.destructionScore) }}</td>
               <td class="num">{{ count(p.lossesScore) }}</td>
               <td class="num">{{ count(p.destruction) }} / {{ count(p.losses) }}</td>
-              <td class="num">{{ count(p.objectives) }}</td>
+              <td class="num">{{ count(captureCount(p)) }}</td>
               <td class="num">{{ count(p.supplyConsumed) }}<template v-if="p.supplyConsumed != null"> kg</template></td>
               <td class="num">{{ p.sorties }}<span v-if="p.refunded" class="hint">{{ tr("（回收 {0}）", p.refunded) }}</span></td>
               <td class="num">{{ p.dead }}</td>
@@ -639,7 +652,7 @@ function pendingText(row: StudyRow | null | undefined): string {
 .replay-panel > .row { flex-wrap: wrap; }
 .replay-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-inline-start: auto; }
 .metadata { gap: .55em; margin-top: .35em; }
-.performance-panel { border-block: 1px solid var(--bax-border); margin-top: .8em; padding-block: .75em; scroll-margin-block: 1em; }
+.performance-panel { border-top: 1px solid var(--bax-border); margin-top: .8em; padding-top: .75em; scroll-margin-block: 1em; }
 .performance-heading { gap: .5em; }
 .performance-heading h3 { margin: 0 auto 0 0; }
 .performance-heading select { min-width: 0; max-width: min(18em, 46%); }
@@ -701,6 +714,7 @@ function pendingText(row: StudyRow | null | undefined): string {
 }
 
 .team {
+  container-type: inline-size;
   padding: calc(10px * var(--bax-density)) calc(12px * var(--bax-density));
   border: 1px solid var(--bax-border);
   border-top: 2px solid;
@@ -708,8 +722,28 @@ function pendingText(row: StudyRow | null | undefined): string {
   background: var(--bax-surface-2);
 }
 
+.team-heading, .team-score { display: flex; align-items: baseline; gap: .55em; }
+.team-heading { flex-wrap: wrap; row-gap: .15em; }
+.team-score { margin-inline-start: auto; white-space: nowrap; }
+.team-score strong { font-size: 1.12em; color: var(--bax-value); }
+.team-totals {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .45em .65em;
+  margin: .65em 0 0;
+}
+.team-totals div { display: flex; flex-direction: column; justify-content: flex-end; }
+.team-totals dt { font-size: .86em; color: var(--bax-soft); }
+.team-totals dd { margin: .08em 0 0; font-weight: 650; }
+@container (min-width: 40em) {
+  .team-totals { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+@container (max-width: 22em) {
+  .team-heading > .hint { order: 1; flex-basis: 100%; }
+}
+
 .team-stats {
-  margin-top: calc(12px * var(--bax-density));
+  margin-top: calc(10px * var(--bax-density));
   border-top: 1px solid var(--bax-border);
   table-layout: fixed;
 }

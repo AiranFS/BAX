@@ -20,3 +20,11 @@ test('team radar averages each axis over available players and retains real zero
   assert.equal(team.preferences[1], 0);
   assert.deepEqual([...teamRadar([], 600).combat], [null, null, null, null]);
 });
+
+test('omitted zero captures close the player and share radars and count in both team averages', () => {
+  const active = { ...player, sorties: 4, objectives: null };
+  assert.deepEqual(matchRadar(active, 600), matchRadar({...active, objectives: 0}, 600));
+  assert.equal(teamRadar([player, active], 600).combat[1], 1);
+  assert.equal(matchRadar({ ...active, spawnedScore: null }, 600).combat[1], 0);
+  assert.equal(matchRadar({ ...active, sorties: 0, spawnedScore: null }, 600).combat[1], null);
+});
