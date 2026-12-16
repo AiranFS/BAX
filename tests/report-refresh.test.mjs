@@ -19,6 +19,11 @@ const renderer = createRenderer({
 const flush = async () => { await nextTick(); await Promise.resolve(); await nextTick(); };
 function component(file, engine, extra = {}) {
   if (file === 'HistoryPanel') engine = { archivedReplay: shallowRef(null), ...engine };
+  if (file === 'study/StudyExport') {
+    engine = { useSnapshot: () => shallowRef(snapshotData()), ...engine };
+    extra = { '../../shared/settings': { useRadarBaselines: () => shallowRef({}) },
+      '../../shared/skins': loadTs('../src/shared/skins.ts'), ...extra };
+  }
   const source = readFileSync(new URL(`../src/main/${file}.vue`, import.meta.url), 'utf8');
   const script = compileScript(parse(source).descriptor, { id: file }).content;
   const compiled = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;

@@ -6,7 +6,7 @@ import { openStudyHistory } from "../navigation";
 import { ratingLabel } from "../study/labels";
 import { dailyAxis } from "./trend";
 
-const props = defineProps<{ summary: CareerSummary }>();
+const props = defineProps<{ summary: CareerSummary; showLink?: boolean }>();
 defineEmits<{ daily: [] }>();
 const chart = ref<HTMLElement>();
 const width = ref(40);
@@ -44,7 +44,7 @@ const selected = computed(() => days.value.find(d => d.key === active.value) ?? 
     <div class="row">
       <h2>{{ hasElo ? tr("每日净 ELO") : tr("每日场次") }}</h2>
       <span v-if="days.length" class="hint">{{ tr("最近 {0} / {1} 个比赛日", days.length, summary.daily.length) }}</span>
-      <button v-if="days.length" type="button" class="link" @click="$emit('daily')">{{ tr("查看逐日战绩") }}</button>
+      <button v-if="showLink !== false && days.length" type="button" class="link" @click="$emit('daily')">{{ tr("查看逐日战绩") }}</button>
     </div>
     <p v-if="!days.length" class="hint">{{ tr("时间未知，暂无逐日战绩。") }}</p>
     <div v-else-if="days.length <= 2" class="sparse">

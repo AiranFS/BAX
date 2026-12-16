@@ -79,11 +79,12 @@ test('rounding cannot turn a nonempty subset of wins into a perfect or winless r
   const { careerStats } = loadTs('../src/main/career/model.ts');
   const { careerCard } = share();
   const sample = demo.career({ accountId: 202 });
-  for (const [winRate, expected] of [[0, '0%'], [1, '100%'], [null, '–'], [1 / 250, '<1%'],
-    [249 / 250, '>99%'], [10021 / 10066, '>99%'], [.6715, '67%'], [.989, '99%']]) {
+  for (const [winRate, expected, display = expected] of [[0, '0%'], [1, '100%'], [null, '–'],
+    [1 / 250, '<1%', '0.4%'], [249 / 250, '>99%', '99.6%'], [10021 / 10066, '>99%', '99.6%'],
+    [.6715, '67%', '67.2%'], [.989, '99%', '98.9%'], [.00001, '<1%', '<0.1%'], [.99999, '>99%', '>99.9%']]) {
     const totals = { ...sample.totals, winRate };
     assert.equal(careerStats(totals).winRate, expected);
-    assert.equal(careerCard({ ...sample, totals }).result, expected);
+    assert.equal(careerCard({ ...sample, totals }).result, display);
   }
 });
 

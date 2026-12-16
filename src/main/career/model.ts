@@ -18,6 +18,7 @@ export type CareerView = {
   limit: number;
   scroll: number;
   methodOpen?: boolean;
+  trend?: boolean;
 };
 
 export function careerFilter(accountId: number | null, days: CareerView["days"], now = new Date()): Partial<StudyFilter> {

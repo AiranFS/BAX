@@ -3,6 +3,8 @@ import { computed, nextTick, ref } from "vue";
 import { tr } from "../../i18n/vue";
 import { commands } from "../../shared/engine";
 import { mapLabel, mmss, teamNames } from "../../shared/format";
+import type { StrengthRating } from "../../shared/bindings/StrengthRating";
+import type { RadarValues } from "../career/performance";
 import type { StudyRow } from "../../shared/bindings/StudyRow";
 import { historyComparison as pin } from "../navigation";
 import { unavailable, useComparison } from "./compare";
@@ -10,7 +12,7 @@ import { localTime } from "./export";
 import { ratingLabel, specLabel, studyLabels } from "./labels";
 import StudyExport from "./StudyExport.vue";
 
-const props = defineProps<{ row: StudyRow | null; disabled: boolean }>();
+const props = defineProps<{ row: StudyRow | null; disabled: boolean; strength?: StrengthRating | null; radar?: RadarValues }>();
 const reason = computed(() => unavailable(props.row));
 const { pair, message, retry, reload } = useComparison(() => pin.value, () => props.disabled ? null : props.row, commands);
 
@@ -50,7 +52,7 @@ const fields = computed(() => {
 <template>
   <button v-if="!pin" ref="startButton" type="button" class="compare" :disabled="disabled || !!reason"
     :title="reason || tr('固定这场比赛，与另一场对比')" @click="compare">{{ tr("对比") }}</button>
-  <StudyExport v-if="row && !reason" :row="row" :disabled="disabled" />
+  <StudyExport v-if="row && !reason" :row="row" :strength="strength" :radar="radar" :disabled="disabled" />
   <span v-else-if="!pin && !disabled" class="why hint">{{ tr("对比与分享") }} · {{ reason }}</span>
   <section v-if="pin" class="comparison">
     <div class="row">

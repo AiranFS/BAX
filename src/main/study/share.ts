@@ -7,7 +7,7 @@ import { eloSeries, performanceStats, valueRatio } from "../career/performance";
 import { careerStats } from "../career/model";
 import { unavailable } from "./compare";
 import { localDay } from "./filters";
-import { ratingLabel, studyLabels } from "./labels";
+import { metricLabel, ratingLabel, studyLabels, winRateLabel } from "./labels";
 
 export { drawCard } from "./poster";
 
@@ -47,7 +47,8 @@ export function reportCard(r: StudyRow | null): ShareCard | null {
 export function careerCard(s: CareerSummary): ShareCard | null {
   const { filter, totals: t, performance: p } = s;
   if (!t.total || filter.accountId == null) return null;
-  const { winRate, decided, change } = careerStats(t);
+  const { decided, change } = careerStats(t);
+  const winRate = winRateLabel(t.winRate, true);
   const avg = performanceStats(s);
   const values = [avg.kills, avg.destructionScore, avg.lossScore, avg.losses, avg.objectives, avg.suppliedAllies];
   const n = t.performanceSamples;
@@ -65,7 +66,7 @@ export function careerCard(s: CareerSummary): ShareCard | null {
     summary: record + "    /    " + tr("取消 {0} · 未判定 {1}", t.cancelled, t.unknown),
     result: winRate, detail: tr("胜率") + "    /    " + tr("已判胜负 {0}", decided),
     metrics: columns().map((label, i) => ({
-      label, value: ratingLabel(values[i]), samples: counts[i],
+      label, value: metricLabel(values[i], i === 4 || i === 0 || i === 3 ? 1 : 0), samples: counts[i],
     })),
     footer: tr("净 ELO") + "   " + change + "   (" + t.rated + "/" + t.total + ")    ·    " + tr("仅远端战报 {0}", t.remoteOnly),
   };

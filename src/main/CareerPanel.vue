@@ -11,10 +11,14 @@ import StudyExport from "./study/StudyExport.vue";
 import { localDay } from "./study/filters";
 import { journalChanged } from "./study/journal";
 import { ratingLabel } from "./study/labels";
-import { careerFilter, careerStats, periods, type CareerView } from "./career/model";
+import { careerFilter, periods, type CareerView } from "./career/model";
 import { snapshotRange } from "./career/trend";
 import { useCareer } from "./career/read";
-import CareerTrend from "./career/CareerTrend.vue";
+import { performanceStats } from "./career/performance";
+import { includesStrength, ratingMode } from "../shared/player-display";
+import { usePlayerValues } from "../shared/usePlayerValues";
+import PerformanceOverview from "./career/PerformanceOverview.vue";
+import EloHistory from "./career/EloHistory.vue";
 import CareerBreakdown from "./career/CareerBreakdown.vue";
 
 const snapshot = useSnapshot();
@@ -23,10 +27,15 @@ const today = computed(() => localDay(now.value));
 const { summary, recent, loading, failure, recentFailure, load } = useCareer(commands);
 const range = computed(() => snapshotRange(summary.value?.ratings ?? [], recent.value[0]));
 const totals = computed(() => summary.value?.totals);
-const stats = computed(() => totals.value && careerStats(totals.value));
+const stats = computed(() => summary.value && performanceStats(summary.value));
+const account = computed(() => summary.value?.filter.accountId);
+const strengths = usePlayerValues(() => includesStrength(ratingMode(snapshot.value, "profile")) && account.value != null
+  ? [account.value] : [], commands.strengthRatings);
+const strength = computed(() => account.value == null ? null : strengths.value[account.value]);
+const elo = computed(() => range.value.missingEnd ? null : summary.value?.ratings.at(-1)?.after ?? null);
+const opening = computed(() => range.value.points[0]?.phase === "before" ? range.value.points[0].value : null);
 const accounts = shallowRef<StudyAccount[]>([]);
 const root = ref<HTMLElement>();
-const breakdown = ref<InstanceType<typeof CareerBreakdown>>();
 let main: HTMLElement | null = null;
 
 async function refresh() {
@@ -42,9 +51,6 @@ async function refresh() {
 function choose(change: Partial<Pick<CareerView, "accountId" | "days">>) {
   view.value = { ...view.value, ...change, limit: careerPageSize, scroll: 0 };
   void refresh();
-}
-function rememberMethod(event: Event) {
-  if (main) view.value = { ...view.value, methodOpen: (event.target as HTMLDetailsElement).open };
 }
 function remember() {
   if (main && summary.value && currentTab.value === "career") {
@@ -67,24 +73,6 @@ onBeforeUnmount(() => {
 watch([today, () => snapshot.value?.archive.seq, () => snapshot.value?.selfId,
   () => snapshot.value?.current?.matchId, () => snapshot.value?.current?.phase, () => journalChanged.value], refresh);
 
-const streak = computed(() => {
-  if (!summary.value?.totals.dated) return "–";
-  const n = summary.value.streaks.current;
-  return n > 0 ? tr("{0} 连胜", n) : n < 0 ? tr("{0} 连败", -n) : tr("已中断");
-});
-const metrics = computed(() => {
-  if (!summary.value) return [];
-  const { performance: p, totals: { performanceSamples: count } } = summary.value;
-  const metric = (label: string, sum: number, games: number) =>
-    ({ label, value: ratingLabel(games ? sum / games : null), games });
-  return [
-    metric(tr("摧毁"), p.kills, count), metric(tr("损失"), p.losses, count),
-    metric(tr("占点"), p.objectives, count), metric(tr("补给队友"), p.suppliedAllies, count),
-    metric(tr("摧毁分"), p.destructionScore, p.destructionScoreSamples),
-    metric(tr("损失分"), p.lossScore, p.lossScoreSamples),
-    metric(tr("出兵分"), p.spawnedScore, p.spawnedScoreSamples),
-  ];
-});
 const when = computed(() => new Intl.DateTimeFormat(locale.value, {
   year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false,
 }));
@@ -100,14 +88,14 @@ const when = computed(() => new Intl.DateTimeFormat(locale.value, {
           <option v-for="a in accounts" :key="a.id" :value="a.id">ID {{ a.id }}{{ a.name ? " · " + a.name : "" }}</option>
         </select>
         <button v-if="view.accountId != null" class="profile" type="button" @click="openPlayer(view.accountId)">{{ tr("我的档案") }}</button>
-        <template v-if="summary?.filter.accountId != null && totals">
-          <StudyExport :scope="{ filter: summary.filter, total: totals.total }" :disabled="loading || !!failure" />
-          <StudyExport :career="summary" :disabled="loading || !!failure" />
-        </template>
       </div>
       <div class="periods" role="group" :aria-label="tr('统计周期')">
         <button v-for="days in periods" :key="days" type="button" :aria-pressed="view.days === days"
           @click="choose({ days })">{{ days ? tr("近 {0} 天", days) : tr("全部时间") }}</button>
+      </div>
+      <div v-if="summary?.filter.accountId != null && totals" class="exports">
+        <StudyExport :scope="{ filter: summary.filter, total: totals.total }" :disabled="loading || !!failure" />
+        <StudyExport :career="summary" :strength="strength" :radar="summary.radar" :elo="elo" :disabled="loading || !!failure" />
       </div>
     </div>
 
@@ -123,13 +111,6 @@ const when = computed(() => new Intl.DateTimeFormat(locale.value, {
         <button type="button" @click="openTab('history')">{{ tr("比赛记录") }}</button>
       </div>
       <template v-else>
-        <div class="coverage row hint">
-          <span>{{ tr("本人参赛 {0} 场，确认排位 {1} 场", summary.coverage.total, totals.total) }}</span>
-          <span v-if="summary.filter.from != null && summary.filter.to != null">
-            {{ tr("本地日期") }} {{ localDay(summary.filter.from) }} – {{ localDay(summary.filter.to - 1) }}
-          </span>
-          <span v-if="totals.dated < totals.total">{{ tr("日期未知 {0}", totals.total - totals.dated) }}</span>
-        </div>
         <div v-if="!totals.total" class="empty">
           <h2>{{ tr("这段时间没有已确认的排位比赛。") }}</h2>
           <div class="row">
@@ -138,70 +119,65 @@ const when = computed(() => new Intl.DateTimeFormat(locale.value, {
           </div>
         </div>
         <template v-else>
-          <div class="overview">
-            <section class="results">
-              <div class="row">
-                <h2>{{ tr("排位统计") }}</h2>
-                <button class="link" type="button" @click="openStudyHistory(summary.filter)">{{ tr("查看比赛") }}</button>
+          <PerformanceOverview :player-id="account" :strength="strength" :career="summary" :recent="recent"
+            :stats="stats" :radar="summary.radar" :elo="elo" :before="opening" :delta="totals.ratingDelta">
+            <template #scope>
+              <span>{{ tr("{0} 场排位", totals.total) }}</span>
+              <button type="button" class="plain" :aria-expanded="!!view.methodOpen"
+                @click="view = { ...view, methodOpen: !view.methodOpen }">{{ tr("统计口径") }} {{ view.methodOpen ? "▴" : "▾" }}</button>
+              <button type="button" class="link" @click="openStudyHistory(summary.filter)">{{ tr("查看比赛") }}</button>
+            </template>
+            <template #method>
+              <div v-if="view.methodOpen" class="method hint">
+                <div class="row">
+                  <strong>{{ tr("本人参赛 {0} 场，确认排位 {1} 场", summary.coverage.total, totals.total) }}</strong>
+                  <span v-if="summary.filter.from != null && summary.filter.to != null">
+                    {{ localDay(summary.filter.from) }} – {{ localDay(summary.filter.to - 1) }}</span>
+                  <span v-if="totals.dated < totals.total">{{ tr("日期未知 {0}", totals.total - totals.dated) }}</span>
+                  <span>{{ tr("本机日志 {0}", totals.total - totals.remoteOnly) }}</span>
+                  <span>{{ tr("仅远端战报 {0}", totals.remoteOnly) }}</span>
+                  <span>{{ tr("有战报 {0}", totals.ready) }}</span>
+                </div>
+                <p>{{ tr("本机日志与本人参赛的归档战报按对局 ID 合并。") }}
+                  {{ tr("胜率只计已判胜负的场次。ELO 净变化只计有记录的逐局增减，峰值取已知赛前和赛后分数。") }}
+                  {{ tr("缺少记录时显示 –。时间未知的比赛仅计入全部时间，连胜负和每日统计只看日期已知的比赛。") }}</p>
+                <p>{{ tr("评级取账号当前值。击毁和生存仅计时长至少 15 分钟的比赛，效率按每分钟出兵分计算。") }}
+                  {{ tr("单位偏好取各兵种出兵价值占比的场均值。") }}</p>
+                <div class="row">
+                  <span>{{ tr("取消 {0} · 未判定 {1}", totals.cancelled, totals.unknown) }}</span>
+                  <span>{{ tr("净 ELO") }} {{ totals.rated }} / {{ totals.total }}</span>
+                  <span>{{ tr("最长连胜 / 连败") }} {{ summary.streaks.longestWin }} / {{ summary.streaks.longestLoss }}</span>
+                </div>
+                <div class="row">
+                  <strong>{{ tr("有效场次") }}</strong>
+                  <span>{{ tr("场均表现") }} {{ totals.performanceSamples }}</span>
+                  <span>{{ tr("击毁") }} {{ summary.radar.destructionGames }}</span>
+                  <span>{{ tr("生存") }} {{ summary.radar.lossGames }}</span>
+                  <span>{{ tr("效率") }} {{ summary.radar.efficiencyGames }}</span>
+                  <span>{{ tr("单位偏好") }} {{ summary.radar.preferenceGames }}</span>
+                </div>
               </div>
-              <div class="record" :class="{ large: totals.total >= 1000 }">
-                <strong class="wins">{{ totals.wins }} <small>{{ locale === 'en' ? 'W' : tr("胜") }}</small></strong>
-                <strong class="losses">{{ totals.losses }} <small>{{ locale === 'en' ? 'L' : tr("负") }}</small></strong>
-                <strong>{{ totals.draws }} <small>{{ locale === 'en' ? 'D' : tr("平") }}</small></strong>
-              </div>
-              <div class="hint">{{ tr("取消 {0} · 未判定 {1}", totals.cancelled, totals.unknown) }}</div>
-              <dl>
-                <dt>{{ tr("胜率") }} <span class="hint">({{ tr("已判胜负 {0}", stats.decided) }})</span></dt>
-                <dd>{{ stats.winRate }}</dd>
-                <dt>{{ tr("净 ELO") }} <span class="hint">({{ totals.rated }}/{{ totals.total }})</span></dt>
-                <dd>{{ stats.change }}</dd>
-                <dt>{{ tr("ELO 峰值") }}</dt><dd>{{ ratingLabel(totals.peakRating) }}</dd>
-                <dt>{{ tr("当前连胜 / 连败") }}</dt><dd>{{ streak }}</dd>
-                <dt>{{ tr("最长连胜 / 连败") }}</dt>
-                <dd>{{ totals.dated ? summary.streaks.longestWin + " / " + summary.streaks.longestLoss : "–" }}</dd>
-              </dl>
-            </section>
-            <CareerTrend :summary="summary" @daily="breakdown?.showDays()" />
-          </div>
-          <div v-if="totals.dated" class="snapshots row hint">
-            <span>{{ tr("有日期且含 ELO 快照 {0} / {1} 场", range.samples, totals.dated) }}</span>
-            <button v-for="point in range.points" :key="point.matchId + point.phase" type="button"
-              :title="tr('查看比赛 {0}', point.matchId)" @click="openStudyHistory(summary.filter, point.matchId)">
-              {{ localDay(point.at) }} {{ point.phase === "before" ? tr("赛前") : tr("赛后") }}
-              <strong>{{ ratingLabel(point.value) }}</strong>
-            </button>
-            <span v-if="range.missingEnd">{{ tr("最近一场缺少赛后 ELO") }}</span>
-          </div>
-          <details class="hint method" :open="view.methodOpen" @toggle="rememberMethod">
-            <summary>
-              {{ tr("统计口径") }}
-              <span>{{ tr("本机日志 {0}", totals.total - totals.remoteOnly) }}</span>
-              <span>{{ tr("仅远端战报 {0}", totals.remoteOnly) }}</span>
-              <span>{{ tr("有战报 {0}", totals.ready) }}</span>
-            </summary>
-            <p>{{ tr("本机日志与本人参赛的归档战报按对局 ID 合并。") }}
-              {{ tr("胜率只计已判胜负的场次。ELO 净变化只计有记录的逐局增减，峰值取已知赛前和赛后分数。") }}
-              {{ tr("快照仅展示有日期的首末读数。") }}
-              {{ tr("缺少记录时显示 –。时间未知的比赛仅计入全部时间，连胜负和每日统计只看日期已知的比赛。") }}</p>
-          </details>
-          <CareerBreakdown ref="breakdown" :summary="summary" />
-          <section class="performance">
-            <div class="row"><h2>{{ tr("场均表现") }}</h2><span v-if="totals.performanceSamples" class="hint">{{ tr("括号内为各项有效场次") }}</span></div>
-            <div v-if="totals.performanceSamples" class="metrics">
-              <div v-for="metric in metrics" :key="metric.label">
-                <div class="hint">{{ metric.label }}</div>
-                <strong>{{ metric.value }}</strong> <span class="hint">({{ metric.games }})</span>
-              </div>
+            </template>
+          </PerformanceOverview>
+          <CareerBreakdown :summary="summary">
+            <EloHistory :summary="summary" />
+            <div v-if="totals.dated" class="snapshots row hint">
+              <button v-for="point in range.points" :key="point.matchId + point.phase" type="button"
+                :title="tr('查看比赛 {0}', point.matchId)" @click="openStudyHistory(summary.filter, point.matchId)">
+                {{ localDay(point.at) }} {{ point.phase === "before" ? tr("赛前") : tr("赛后") }}
+                <strong>{{ ratingLabel(point.value) }}</strong>
+              </button>
+              <span v-if="range.missingEnd">{{ tr("最近一场缺少赛后 ELO") }}</span>
+              <span class="peak">{{ tr("ELO 峰值") }} <strong>{{ ratingLabel(totals.peakRating) }}</strong></span>
             </div>
-            <p v-else class="hint">{{ tr("暂无个人表现记录。") }}</p>
-          </section>
+          </CareerBreakdown>
           <section v-if="recent.length || recentFailure" class="recent">
             <h2>{{ tr("最近比赛") }}</h2>
             <div v-if="recentFailure" class="row error" role="alert">
               {{ tr("最近比赛读取失败") }}：{{ errorText(recentFailure) }}
               <button type="button" @click="refresh">{{ tr("重试") }}</button>
             </div>
-            <button v-for="r in recent" :key="r.matchId" type="button" class="match" @click="openStudyHistory(summary.filter, r.matchId)">
+            <button v-for="r in recent.slice(0, 6)" :key="r.matchId" type="button" class="match" @click="openStudyHistory(summary.filter, r.matchId)">
               <MatchTag :kind="r.outcome" />
               <span>{{ r.map ? mapLabel(r.map) : tr("地图未知") }} <small v-if="!r.hasLocalLog" class="hint">{{ tr("远端") }}</small></span>
               <span class="hint id">ID {{ r.matchId }}</span>
@@ -219,7 +195,7 @@ const when = computed(() => new Intl.DateTimeFormat(locale.value, {
 .career { container: career / inline-size; overflow-wrap: anywhere; }
 .career :deep(:focus-visible) { outline: 2px solid var(--bax-accent-text); outline-offset: 1px; }
 h2 { margin: 0; }
-.tools { gap: .6em 1.2em; }
+.tools { gap: .6em .85em; }
 .account { flex-wrap: nowrap; min-width: 0; max-width: 100%; }
 .account button { white-space: nowrap; }
 select {
@@ -237,11 +213,19 @@ select:hover { border-color: var(--bax-accent); }
 .periods { margin-inline-start: auto; display: flex; flex-wrap: wrap; gap: 2px; }
 .periods button { padding-inline: .72em; color: var(--bax-soft); background: transparent; border-color: transparent; }
 .periods [aria-pressed=true] { color: var(--bax-fg); background: var(--bax-selected-bg); font-weight: 600; border-color: var(--bax-border); }
-.coverage { margin-top: .7em; gap: .5em 1.6em; }
 .empty { padding-block: 2em; }
 .empty h2 { margin-bottom: .7em; }
-.overview { display: grid; grid-template-columns: 18em minmax(0, 1fr); gap: 1.4em; margin-block: 1em .8em; }
-.results { border-right: 1px solid var(--bax-border); padding-right: 1.4em; }
+.exports { display: flex; gap: .5em; }
+.exports :deep(.export-action:not(.csv)) {
+  background: var(--bax-accent);
+  border-color: var(--bax-accent);
+  color: var(--bax-on-accent);
+  padding-inline: 1em;
+  font-weight: 650;
+}
+.plain { color: var(--bax-soft); background: transparent; border: 0; font: inherit; padding: .2em .25em; }
+.plain:hover { color: var(--bax-fg); }
+.peak { margin-left: auto; }
 .career :deep(.link) {
   padding: .22em .35em;
   margin-left: auto;
@@ -251,27 +235,14 @@ select:hover { border-color: var(--bax-accent); }
   border-color: transparent;
 }
 .career :deep(.link:hover) { background: var(--bax-row-hover); border-color: var(--bax-border); }
-.record { margin: .38em 0 .12em; display: flex; gap: .85em; flex-wrap: wrap; line-height: 1.25; }
-.record strong { font-size: 1.68em; }
-.record.large { gap: .48em; }
-.record.large strong { font-size: 1.32em; }
-.record small { font-size: .62em; font-weight: 500; }
-.wins { color: var(--bax-good); }
-.losses { color: var(--bax-bad); }
-dl { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: .28em .5em; margin: .7em 0 0; }
-dt { color: var(--bax-soft); }
-dd { margin: 0; text-align: right; font-weight: 600; }
 .snapshots { margin-top: .85em; gap: .45em 1em; }
 .snapshots button { color: var(--bax-soft); padding: .2em .5em; }
 .snapshots strong { color: var(--bax-fg); margin-inline-start: .35em; font-size: 1.12em; }
-.method { margin-block: .45em .7em; }
-summary { cursor: pointer; padding-block: .3em; }
-summary span { display: inline-block; margin-inline-start: 1em; }
-summary:hover { color: var(--bax-fg); }
-.method p { margin: .5em 0; max-width: 75ch; }
-.performance, .recent { padding-top: 1.4em; }
-.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5em, 1fr)); gap: .6em; margin-top: .7em; }
-.metrics strong { font-size: 1.07em; }
+.method { background: var(--bax-surface-2); padding: .85em 1em; margin: -.2em 0 1em; line-height: 1.6; color: var(--bax-soft); }
+.method strong { color: var(--bax-fg); }
+.method .row { gap: .2em 1.2em; }
+.method p { margin: .45em 0; }
+.recent { padding-top: 1.4em; }
 .recent h2 { margin-bottom: .6em; }
 .match {
   display: grid;
@@ -290,19 +261,11 @@ summary:hover { color: var(--bax-fg); }
 .delta { text-align: right; }
 @container career (max-width: 50em) {
   .periods { margin-left: 0; }
-  .overview { grid-template-columns: minmax(0, 1fr); }
-  .results { border-right: 0; padding-right: 0; }
-  .record { display: inline-flex; margin-right: .8em; }
-  .record + .hint { display: inline-block; }
-  dl { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto; }
-  dt:nth-child(4n+3) { padding-left: 1em; }
   .match { grid-template-columns: 3.6em minmax(0, 1fr) auto; gap: .2em .5em; }
   .id { grid-area: 2 / 3; text-align: right; }
   .date { grid-area: 2 / 2; }
 }
 @container career (max-width: 29em) {
   .periods button { padding-inline: .32em; }
-  dl { grid-template-columns: 1fr auto; }
-  dt:nth-child(4n+3) { padding-left: 0; }
 }
 </style>

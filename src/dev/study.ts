@@ -5,6 +5,7 @@ import type { StudyPage } from "../shared/bindings/StudyPage";
 import type { StudyRow } from "../shared/bindings/StudyRow";
 import type { StudyTotals } from "../shared/bindings/StudyTotals";
 import type { MatchJournal } from "../shared/bindings/MatchJournal";
+import { playerAverages } from "../shared/player-analysis";
 import { mapLabel } from "../shared/format";
 import { emptyFilter, localDay } from "../main/study/filters";
 import { fixtureHistory, fixtureMatches, fixtureReport, fixtureSnapshot } from "./fixture";
@@ -69,7 +70,7 @@ export function createStudyDemo(params: URLSearchParams, hasReplay: (id: number)
           kills: player.destruction ?? 0, losses: player.losses ?? 0,
           destructionScore: player.destructionScore, lossScore: player.lossesScore,
           objectives: player.objectives ?? 0, suppliedAllies: player.supplyByAllies ?? 0,
-          spawnedScore: player.units.reduce((sum,u) => sum + u.deployedScore, 0),
+          spawnedScore: player.spawnedScore,
         } : null,
         journal: read(match.matchId),
       };
@@ -143,8 +144,13 @@ export function createStudyDemo(params: URLSearchParams, hasReplay: (id: number)
         performance[`${key}Samples`]++;
       }
     }
+    const radar = playerAverages(rows.map(r => {
+      const match = fixtureReport(r.matchId)?.analysis;
+      const composition = match?.players.find(p => p.id === r.selfId)?.composition ?? [];
+      return { mode: r.mode, team: r.selfTeam, performance: r.performance, composition, durationSecs: match?.durationSecs ?? null };
+    }));
     return {
-      filter, facets, totals, coverage, streaks, performance,
+      filter, facets, totals, coverage, streaks, performance, radar,
       daily: groups(dates, (r, day) => r.at != null && localDay(r.at) === day),
       maps: groups(facets.maps, (r, map) => r.map === map),
       factions: groups(facets.factions, (r, faction) => r.faction === faction),

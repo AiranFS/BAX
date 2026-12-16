@@ -89,7 +89,7 @@ async function preview() {
 
 function show() {
   if (props.disabled || total.value === 0) return;
-  theme.value = normalizeSkin(document.documentElement.dataset.skin);
+  if (!props.scope) theme.value = normalizeSkin(document.documentElement.dataset.skin);
   preview();
   dialog.value?.showModal();
 }

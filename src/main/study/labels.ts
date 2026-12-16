@@ -12,12 +12,16 @@ export function ratingLabel(value: number | null | undefined, delta = false) {
   return (delta ? changes : values).value.format(value);
 }
 
-/** 保持常用整数宽度，仅全胜/全负才能显示 100%/0%。 */
-export function winRateLabel(rate: number | null) {
+export function metricLabel(value: number | null, decimals = 0) {
+  return value == null ? "–" : value.toLocaleString(locale.value, { maximumFractionDigits: decimals });
+}
+
+/** 列表用整数；战绩首屏与分享多留一位。仅全胜/全负显示 100%/0%。 */
+export function winRateLabel(rate: number | null, detailed = false) {
   if (rate == null) return "–";
-  const rounded = Math.round(rate * 100);
-  if (rounded === 0 && rate > 0) return "<1%";
-  if (rounded === 100 && rate < 1) return ">99%";
+  const rounded = detailed ? Math.round(rate * 1000) / 10 : Math.round(rate * 100);
+  if (rounded === 0 && rate > 0) return detailed ? "<0.1%" : "<1%";
+  if (rounded === 100 && rate < 1) return detailed ? ">99.9%" : ">99%";
   return rounded + "%";
 }
 

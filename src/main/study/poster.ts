@@ -3,7 +3,7 @@ import type { StrengthRating } from "../../shared/bindings/StrengthRating";
 import { calibratedAxes, combatAxes, preferenceAxes } from "../../shared/player-analysis";
 import type { SkinId } from "../../shared/skins";
 import { radarSeries, type RadarValues } from "../career/performance";
-import { ratingLabel } from "./labels";
+import { metricLabel, ratingLabel } from "./labels";
 import type { ShareCard } from "./share";
 
 type Options = {
@@ -34,8 +34,8 @@ export function drawCard(canvas: HTMLCanvasElement, card: ShareCard, skin: SkinI
   const { strength, image } = options;
   const [ink, muted, accent, positive] = palette[skin];
   const changeColor = (card.delta ?? 0) < 0 ? "#fc896f" : positive;
-  const delta = ratingLabel(card.delta, true);
-  const elo = ratingLabel(match ? card.after : options.elo ?? card.after);
+  const delta = card.delta === 0 ? "±0" : ratingLabel(card.delta, true);
+  const elo = ratingLabel(match || options.elo === undefined ? card.after : options.elo);
   const grade = strength?.grade.replace("-", "−") ?? "–";
   const score = ratingLabel(strength?.score);
   const points = strength ? tr("{0} 分", score) : "–";
@@ -129,7 +129,7 @@ export function drawCard(canvas: HTMLCanvasElement, card: ShareCard, skin: SkinI
       line(x, y, ...point(i, 151), grid, 1.5);
       const r = radii[i], v = data?.[i];
       if (r != null) dot(...point(i, r), 4, accent);
-      const value = v == null ? "–" : units ? Math.round(v) + "%" : ratingLabel(i === 1 ? v : Math.round(v));
+      const value = v == null ? "–" : units ? metricLabel(v, 1) + "%" : metricLabel(v, i === 1 ? 1 : 0);
       const [u, b] = point(i, 171);
       if (i === 0 || i === axes.length / 2) {
         text(u, b + (i ? 24 : -8), axis.label + "  " + value, 260, 21, ink, 650, "center");

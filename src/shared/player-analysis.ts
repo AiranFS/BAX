@@ -190,8 +190,9 @@ export function leadingPreference(stats: UnitPreference | undefined, axes = pref
   return best;
 }
 const MIN_COMBAT_SCORE_SECS = 15 * 60;
-const playing = (f: PlayerFight) => f.mode === "ranked" && (f.team === "alpha" || f.team === "bravo");
-export function playerAverages(fights: PlayerFight[]) {
+type RadarFight = Pick<PlayerFight, "mode" | "team" | "performance" | "composition" | "durationSecs">;
+const playing = (f: RadarFight) => f.mode === "ranked" && (f.team === "alpha" || f.team === "bravo");
+export function playerAverages(fights: RadarFight[]) {
   const combat = combatAxes.map(() => 0);
   const preferences = preferenceAxes.map(() => 0);
   let games = 0, destructionGames = 0, lossGames = 0, preferenceGames = 0, efficiencyGames = 0;

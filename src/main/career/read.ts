@@ -31,7 +31,7 @@ export function useCareer(api: Pick<typeof commands, "careerSummary" | "studyPag
       let rows: StudyRow[] = [];
       if (result.filter.accountId != null && result.totals.total) {
         try {
-          rows = (await api.studyPage(result.filter, 6)).rows;
+          rows = (await api.studyPage(result.filter, 10)).rows;
         } catch (error) {
           if (ticket === sequence) recentFailure.value = error;
         }
