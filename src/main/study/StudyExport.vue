@@ -116,7 +116,7 @@ async function save() {
       <span v-if="error" class="error" role="alert">{{ error }}</span>
       <span v-else role="status" :class="result && result !== 'cancelled' ? 'ok' : 'hint'">
         {{ working ? tr("正在保存…") : result === "saved" ? tr("已保存") : result === "download" ? tr("已交给浏览器下载。")
-          : result === "cancelled" ? tr("已取消保存") : "" }}
+          : result === "cancelled" ? tr("未选择保存位置") : "" }}
       </span>
       <button type="button" @click="close">{{ tr("关闭") }}</button>
       <button v-if="!scope && !description" type="button" :disabled="total === 0" @click="preview">{{ tr("重试") }}</button>

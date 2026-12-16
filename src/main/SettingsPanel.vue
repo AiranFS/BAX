@@ -31,6 +31,7 @@ import RadarBaselineSettings from "./RadarBaselineSettings.vue";
 import GuideLogs from "./settings/GuideLogs.vue";
 import { usePreferences } from "./settings/preferences";
 import ApiRequestCounts from "./ApiRequestCounts.vue";
+import DataHealth from "./settings/DataHealth.vue";
 
 defineEmits<{ guide: [] }>();
 
@@ -563,7 +564,7 @@ async function exportDiag() {
     <GuideLogs />
   </section>
 
-  <!-- DataHealth -->
+  <DataHealth v-show="visible.has('data-health')" />
 
   <section v-show="visible.has('data-storage')" id="data-storage" class="card" :aria-busy="!!transferring">
     <h2>{{ tr("数据") }}</h2>

@@ -47,7 +47,7 @@ async function download() {
   result.value = "";
   try {
     const status = await saveLocal("notes", notesText(tr("对局 ID {0}", props.id), journal));
-    result.value = status === "saved" ? tr("已保存") : status === "cancelled" ? tr("已取消保存") : tr("已交给浏览器下载。");
+    result.value = status === "saved" ? tr("已保存") : status === "cancelled" ? tr("未选择保存位置") : tr("已交给浏览器下载。");
   } catch {
     result.value = tr("导出失败，请重试或更换保存位置。");
   } finally { savingFile.value = false; }

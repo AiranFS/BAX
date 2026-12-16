@@ -48,7 +48,7 @@ defineExpose({ showDays });
         <span>{{ tr(groups[group]) }}</span><span>{{ tr("场次") }}</span><span>{{ tr("胜 / 负 / 平") }}</span>
         <span>{{ tr("胜率") }}</span><span>{{ tr("净 ELO") }}</span><span></span>
       </div>
-      <button v-for="(r, i) in visible" :key="i" type="button" class="data-row" :aria-label="describe(r)"
+      <button v-for="r in visible" :key="JSON.stringify(r.filter)" type="button" class="data-row" :aria-label="describe(r)"
         @click="openStudyHistory(r.filter)">
         <span class="name">{{ r.label }}</span>
         <span class="count">{{ r.totals.total }}</span>
