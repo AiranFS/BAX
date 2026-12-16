@@ -181,10 +181,6 @@ const factionFavorites = computed(() => factions.map(faction => {
 }));
 const maxSpecGames = computed(() => Math.max(1, ...(detail.value?.profile?.favoriteSpecs.map(s => s.games) ?? [])));
 
-function date(at: number): string {
-  return new Date(at).toLocaleString(locale.value, { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
-}
-
 async function saveNote() {
   if (savingNote.value || !noteDirty.value) return;
   const id = props.id;
