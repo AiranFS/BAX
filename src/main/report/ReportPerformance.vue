@@ -25,7 +25,7 @@ const sides = computed(() => {
       label: player.name ?? "ID " + player.id, color: props.teamColor(player.team),
       outcome: performance.result, radar: performance.radar, data: player,
       score: performance.elo == null ? "" : "ELO " + rating(performance.elo) +
-        (performance.delta == null ? "" : " (" + (performance.delta > 0 ? "+" : "") + performance.delta + ")"),
+        (performance.delta == null ? "" : " (" + (performance.delta > 0 ? "+" : performance.delta === 0 ? "±" : "") + performance.delta + ")"),
     }];
   }
   return props.teams.flatMap(team => {
@@ -83,7 +83,14 @@ const charts = ["combat", "preferences"] as const;
 .side-heading, .legend, .legend span { display: flex; flex-wrap: wrap; align-items: center; gap: .45em; overflow-wrap: anywhere; }
 strong { margin-inline-start: auto; font-size: 1.18em; color: var(--bax-value); }
 dl { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); margin: .5em 0 0; gap: .45em; overflow-wrap: anywhere; }
-section:only-child dl { grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.4em), 1fr)); }
+section:only-child dl { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@container (min-width: 43em) {
+  section:only-child dl { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+}
+@container (max-width: 25em) {
+  section:only-child dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+dl > div { display: flex; flex-direction: column; justify-content: space-between; }
 dt { font-size: .86em; color: var(--bax-soft); }
 dd { margin: .1em 0 0; font-weight: 650; }
 .legend { border-top: 1px solid var(--bax-border); padding-top: .7em; margin-top: .3em; gap: .4em 1.2em; font-size: .9em; }

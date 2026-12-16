@@ -38,16 +38,27 @@ const averages = computed(() => playerAverages(fights.value));
 const preferenceSections = computed(() => unitPreferenceSections(fights.value));
 const now = useNow(60_000);
 const detail = shallowRef<PlayerDetail | null>(null);
-const coPlayerPageSize = 50;
-const coPlayerPage = ref(1);
+const coPlayerQuery = ref("");
+const coPlayerList = ref<HTMLUListElement>();
 const coPlayers = computed(() => detail.value?.coPlayers ?? []);
-const coPlayerPages = computed(() => Math.ceil(coPlayers.value.length / coPlayerPageSize));
-const visibleCoPlayers = computed(() => {
-  const start = (coPlayerPage.value - 1) * coPlayerPageSize;
-  return coPlayers.value.slice(start, start + coPlayerPageSize);
+const filteredCoPlayers = computed(() => {
+  const query = coPlayerQuery.value.trim().normalize("NFKC").toLowerCase();
+  return query ? coPlayers.value.filter(p => String(p.id).includes(query) ||
+    p.name?.normalize("NFKC").toLowerCase().includes(query)) : coPlayers.value;
 });
-watch(coPlayerPages, pages => {
-  if (coPlayerPage.value > pages) coPlayerPage.value = Math.max(1, pages);
+// 搜索始终覆盖完整名单；滚动或键盘走到末尾才追加节点。
+const chunkSize = 60;
+const renderLimit = ref(chunkSize);
+const visibleCoPlayers = computed(() => filteredCoPlayers.value.slice(0, renderLimit.value));
+function revealCoPlayers() {
+  const list = coPlayerList.value;
+  if (list && list.scrollHeight - list.scrollTop - list.clientHeight < 160 && renderLimit.value < filteredCoPlayers.value.length) {
+    renderLimit.value += chunkSize;
+  }
+}
+watch(coPlayerQuery, () => {
+  renderLimit.value = chunkSize;
+  if (coPlayerList.value) coPlayerList.value.scrollTop = 0;
 });
 const loading = ref(false);
 const missing = ref(false);
@@ -113,7 +124,8 @@ async function load() {
 watch(() => props.id, () => {
   noteMessage.value = null;
   detail.value = null;
-  coPlayerPage.value = 1;
+  coPlayerQuery.value = "";
+  renderLimit.value = chunkSize;
   missing.value = false;
   fights.value = [];
   archiveReady.value = false;
@@ -366,28 +378,23 @@ async function refresh(id: number, manual = true) {
       <PlayerUnitPreferences :sections="preferenceSections" />
 
       <div class="archive-summary">
-        <section>
-          <h3>{{ tr("同场玩家") }} <span v-if="coPlayerPages > 1" class="num">{{ coPlayers.length }}</span></h3>
-          <ul v-if="coPlayers.length" :key="coPlayerPage" class="co-players">
-            <li v-for="player in visibleCoPlayers" :key="player.id">
-              <a :href="`?tab=players&player=${player.id}`" @click.exact.prevent="openPlayer(player.id)">{{ player.name ?? `ID ${player.id}` }}</a>
-              <span class="num">{{ tr("{0} 场", player.games) }}</span>
-            </li>
-          </ul>
+        <section class="peers" :class="{ compact: coPlayers.length < 9 }">
+          <h3>{{ tr("同场玩家") }} <span v-if="coPlayers.length" class="num hint" aria-live="polite">
+            {{ coPlayerQuery.trim() ? filteredCoPlayers.length + " / " : "" }}{{ coPlayers.length }}
+          </span></h3>
+          <template v-if="coPlayers.length">
+            <input v-model="coPlayerQuery" type="search" :placeholder="tr('按昵称或 ID 搜索')"
+              :aria-label="tr('搜索同场玩家')" @keydown.esc.stop="coPlayerQuery = ''" />
+            <ul v-if="filteredCoPlayers.length" ref="coPlayerList" class="co-players" @scroll.passive="revealCoPlayers">
+              <li v-for="(player, index) in visibleCoPlayers" :key="player.id">
+                <a :href="`?tab=players&player=${player.id}`" :title="`ID ${player.id}`" @click.exact.prevent="openPlayer(player.id)"
+                  @focus="index === renderLimit - 1 && (renderLimit += chunkSize)">{{ player.name || `ID ${player.id}` }}</a>
+                <span class="num">{{ tr("{0} 场", player.games) }}</span>
+              </li>
+            </ul>
+            <p v-else class="hint" role="status">{{ tr("没有匹配的同场玩家。") }}</p>
+          </template>
           <p v-else class="hint">{{ tr("收录的对局中，暂无同场两次及以上的玩家。") }}</p>
-          <div v-if="coPlayerPages > 1" class="co-pages">
-            <button type="button" :disabled="coPlayerPage === 1" :aria-label="tr('上一页')" :title="tr('上一页')" @click="coPlayerPage--">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5" /></svg>
-            </button>
-            <select v-model.number="coPlayerPage" class="num" :aria-label="tr('同场玩家分页')">
-              <option v-for="page in coPlayerPages" :key="page" :value="page">
-                {{ (page - 1) * coPlayerPageSize + 1 }}–{{ Math.min(page * coPlayerPageSize, coPlayers.length) }}
-              </option>
-            </select>
-            <button type="button" :disabled="coPlayerPage === coPlayerPages" :aria-label="tr('下一页')" :title="tr('下一页')" @click="coPlayerPage++">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg>
-            </button>
-          </div>
         </section>
         <section id="elo-history"><h3>{{ tr("ELO 变化") }}</h3><Sparkline :key="id" :matches="detail.matchRatings ?? []" :history="detail.history" /></section>
       </div>
@@ -450,17 +457,23 @@ async function refresh(id: number, manual = true) {
 .archive-summary section { min-width:0; padding:12px; border:1px solid var(--bax-border); border-radius:var(--bax-radius-sm); }
 .archive-summary h3 { margin:0 0 10px; }
 .archive-summary p { margin:0; }
-.co-players { list-style:none; margin:0; padding:0; max-height:12em; overflow:auto; }
-.co-players li { display:flex; align-items:baseline; justify-content:space-between; gap:8px; padding:4px 2px; }
-.co-players a { overflow-wrap:anywhere; color:var(--bax-link); }
-.co-players .num { flex:none; color:var(--bax-muted); }
-.co-pages { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:6px; margin-top:8px; }
-.co-pages button { display:grid; place-items:center; padding:5px; }
-.co-pages svg { width:1.15em; height:1.15em; stroke:currentColor; fill:none; stroke-width:1.5; }
-.co-pages select { color-scheme:var(--bax-color-scheme); color:var(--bax-fg); background:var(--bax-surface-2); border:1px solid var(--bax-border); border-radius:var(--bax-radius-xs); font:inherit; font-variant-numeric:tabular-nums; text-align:center; min-width:0; }
-.co-pages :focus-visible, .co-players a:focus-visible { outline:2px solid var(--bax-accent); outline-offset:1px; }
-@container (max-width:520px) { .archive-summary { grid-template-columns:minmax(0,1fr); } }
-@container (max-width:38em) { .archive-summary:has(.co-pages) { grid-template-columns:minmax(0,1fr); } }
+.peers { display:flex; flex-direction:column; }
+.peers h3 { display:flex; align-items:center; justify-content:space-between; }
+.peers input { width:100%; padding:.45em .65em; margin-bottom:.45em; color:var(--bax-fg); background:var(--bax-surface-2); border:1px solid var(--bax-border); border-radius:var(--bax-radius-sm); }
+.peers p { padding:.4em 0; }
+.co-players { list-style:none; padding:0; margin:0; overflow:auto; overscroll-behavior:contain; min-height:12em; flex:1 0 0; }
+.peers.compact { align-self:start; }
+.compact .co-players { flex:auto; min-height:0; }
+.co-players li { display:flex; align-items:baseline; justify-content:space-between; gap:8px; padding:.42em .3em; }
+.co-players li + li { border-top:1px solid var(--bax-divider); }
+.co-players li:hover { background:var(--bax-row-hover); }
+.co-players a { text-overflow:ellipsis; white-space:nowrap; overflow:hidden; color:var(--bax-link); }
+.co-players .num { flex:none; color:var(--bax-soft); }
+.peers :focus-visible { outline:2px solid var(--bax-accent-text); outline-offset:1px; }
+@container (max-width:38em) {
+  .archive-summary { grid-template-columns:minmax(0,1fr); }
+  .peers:not(.compact) .co-players { min-height:16em; }
+}
 .overview {display:grid;grid-template-columns:minmax(185px,1fr) minmax(0,2fr);align-items:start;gap:16px;margin:20px 0 8px;}
 .radars {min-width:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 16px;}
 .sample-warning {grid-column:1/-1;text-align:center;margin:0;font-size:calc(12px * var(--bax-font-scale));line-height:1.45;color:var(--bax-caution);}

@@ -9,7 +9,11 @@ import { radarSeries } from "./performance";
 const props = defineProps<{
   preference?: boolean;
   values: (number | null)[];
-  baseline?: (number | null)[];
+  comparison?: (number | null)[];
+  primaryColor?: string;
+  secondaryColor?: string;
+  primaryLabel?: string;
+  comparisonLabel?: string;
   compare: boolean;
   referenceLabel: string;
 }>();
@@ -17,11 +21,14 @@ const gradient = useId();
 const settings = useRadarBaselines(useSnapshot());
 const axes = computed(() => calibratedAxes(props.preference ? preferenceAxes : combatAxes, settings.value));
 const heading = computed(() => props.preference ? tr("单位偏好") : tr("作战效能"));
-const series = computed(() => radarSeries(axes.value, props.values, props.baseline));
-const available = computed(() => series.value.current.some(n => n != null));
+const series = computed(() => radarSeries(axes.value, props.values, props.comparison));
+const available = computed(() => [...series.value.current, ...series.value.comparison].some(n => n != null));
 function point(i: number, radius: number) {
   const angle = 2 * Math.PI * i / axes.value.length;
   return { x: 180 + Math.sin(angle) * radius, y: 141 - Math.cos(angle) * radius };
+}
+function labelColor(color?: string) {
+  return color && `color-mix(in srgb, ${color} 77%, var(--bax-fg))`;
 }
 function ring(fraction: number) {
   return axes.value.map((_, i) => {
@@ -43,18 +50,26 @@ function path(series: (number | null)[]) {
   return result;
 }
 const f = computed(() => new Intl.NumberFormat(locale.value, { maximumFractionDigits: 1 }));
+const traces = computed(() => [series.value.current, series.value.comparison].filter(row => row.length).map((row, index) => {
+  const dots = row.map((v, i) => v == null ? null : point(i, 100 * v));
+  return {
+    color: index ? props.secondaryColor : props.primaryColor, dots,
+    shape: dots.every(p => p != null) ? dots.map(p => p.x + "," + p.y).join(" ") : null,
+    partial: path(row),
+  };
+}));
 const labels = computed(() => axes.value.map((axis, i) => {
   const polar = i === 0 || i === axes.value.length / 2;
   const label = point(i, 113);
-  const actual = series.value.current[i], reference = series.value.reference[i];
   const text = (n: number | null, full = false) => n == null ? "–" :
     (full ? f.value.format(n) + " " + axis.unit : f.value.format(props.preference || i === 1 ? n : Math.round(n)) + (props.preference ? "%" : ""));
-  const value = text(props.values[i]);
-  const detail = axis.label + " " + text(props.values[i], true) +
-    (props.compare ? " · " + props.referenceLabel + " " + text(props.baseline ? props.baseline[i] : axis.median, true) : "") +
-    (axis.lowerIsBetter ? " · " + tr("损失越低，生存轴越长。") : "");
-  return { axis, label, polar, value, detail, dot: actual == null ? null : point(i, actual * 100),
-    ref: reference == null ? null : point(i, reference * 100) };
+  const detail = [axis.label, [props.primaryLabel, text(props.values[i], true)].filter(Boolean).join(" ")];
+  if (props.comparison) detail.push([props.comparisonLabel, text(props.comparison[i], true)].filter(Boolean).join(" "));
+  if (props.compare) detail.push(props.referenceLabel + " " + text(axis.median, true));
+  if (axis.lowerIsBetter) detail.push(tr("损失越低，生存轴越长。"));
+  const stacked = !!props.comparison && !polar;
+  return { axis, label, polar, stacked, value: text(props.values[i]), other: props.comparison && text(props.comparison[i]),
+    detail: detail.join(" · ") };
 }));
 </script>
 
@@ -67,7 +82,7 @@ const labels = computed(() => axes.value.map((axis, i) => {
     <svg v-if="available" :viewBox="locale === 'en' ? '-18 0 396 282' : '0 0 360 282'" role="img"
       :aria-label="[heading, ...labels.map(item => item.detail)].join(' · ')">
       <defs>
-        <linearGradient :id="gradient" x2="0" y2="1">
+        <linearGradient :id="gradient" :style="{ color: primaryColor }" x2="0" y2="1">
           <stop stop-color="currentColor" stop-opacity=".35" />
           <stop offset="1" stop-color="currentColor" stop-opacity=".07" />
         </linearGradient>
@@ -76,16 +91,22 @@ const labels = computed(() => axes.value.map((axis, i) => {
         <polygon v-for="n in 5" :key="n" :points="ring(n / 5)" />
         <line v-for="(_, i) in axes" :key="i" x1="180" y1="141" :x2="point(i, 100).x" :y2="point(i, 100).y" />
       </g>
-      <polygon v-if="series.current.every(v => v != null)" :points="labels.map(({ dot }) => dot!.x + ',' + dot!.y).join(' ')"
-        :fill="'url(#' + gradient + ')'" class="actual" />
-      <path v-else :d="path(series.current)" class="actual" fill="none" />
-      <path v-if="compare" :d="path(series.reference)" class="benchmark" />
-      <g v-for="({ axis, label, polar, value, dot, detail, ref: marker }, i) in labels" :key="axis.key">
+      <g v-for="(trace, t) in traces" :key="t" :style="{ color: trace.color }">
+        <polygon v-if="trace.shape" :points="trace.shape"
+          :fill="comparison ? 'currentColor' : 'url(#' + gradient + ')'" :fill-opacity="comparison ? .14 : 1" class="actual" />
+        <path v-else :d="trace.partial" class="actual" fill="none" />
+        <template v-for="(p, i) in trace.dots" :key="i">
+          <circle v-if="p" :cx="p.x" :cy="p.y" r="3.4" fill="currentColor" stroke="var(--bax-surface)" />
+        </template>
+      </g>
+      <polygon v-if="compare" :points="ring(series.reference[0])" class="benchmark" />
+      <g v-for="({ axis, label, polar, stacked, value, other, detail }, i) in labels" :key="axis.key">
         <title>{{ detail }}</title>
-        <circle v-if="compare && marker && series.reference.includes(null)" :cx="marker.x" :cy="marker.y" r="2.4" fill="var(--bax-soft)" />
-        <circle v-if="dot" :cx="dot.x" :cy="dot.y" r="3.5" fill="currentColor" stroke="var(--bax-surface)" />
-        <text :x="label.x" :y="polar ? (i ? 271 : 20) : label.y - 3" :text-anchor="polar ? 'middle' : label.x < 180 ? 'end' : 'start'">
-          {{ axis.label }}<tspan :x="polar ? undefined : label.x" :dx="polar ? 7 : 0" :dy="polar ? 0 : 18">{{ value }}</tspan>
+        <text :x="label.x" :y="polar ? (i ? 271 : 20) : label.y - (stacked ? 10 : 3)" :text-anchor="polar ? 'middle' : label.x < 180 ? 'end' : 'start'">
+          {{ axis.label }}<tspan :style="{ fill: comparison ? labelColor(primaryColor) : undefined }"
+            :x="polar ? undefined : label.x" :dx="polar ? 7 : 0" :dy="polar ? 0 : 18">{{ value }}</tspan>
+          <tspan v-if="other" :style="{ fill: labelColor(secondaryColor) }" :x="polar ? undefined : label.x"
+            :dx="polar ? 7 : 0" :dy="polar ? 0 : 17">{{ other }}</tspan>
         </text>
       </g>
     </svg>
@@ -97,6 +118,7 @@ const labels = computed(() => axes.value.map((axis, i) => {
 .radar-block { display: flex; flex-direction: column; min-width: 0; }
 .axis-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .2em .4em; }
 h3 { margin: 0; font-size: 1.1em; font-weight: 670; color: var(--bax-fg); }
+.axis-heading:lang(en) { flex-direction: column; }
 .axis-heading span { font-size: .86em; color: var(--bax-soft); }
 svg { width: 100%; max-height: 20.5em; overflow: visible; margin-block: auto; padding-top: .65em; color: var(--bax-accent-text); }
 .mesh { fill: none; stroke: var(--bax-fg); stroke-opacity: .16; }

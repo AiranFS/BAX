@@ -1,6 +1,5 @@
 // 主窗口里的页面、所选记录和玩家战报预览共用一个回退栈。
 import { computed, shallowRef } from "vue";
-import type { ComparisonPin } from "./study/compare";
 import type { CareerView } from "./career/model";
 import type { StudyFilter } from "../shared/bindings/StudyFilter";
 import { activeFilters } from "./study/filters";
@@ -13,7 +12,7 @@ type PlayerScope = { id: number; name: string };
 type Preview = { id: number; map: string | null };
 export type ReportReturn = {
   scroll: number; profiles: boolean; expanded: number | null; players: number[];
-  hiddenCurves: string[]; reviewWindow: [number, number] | null; notesOpen: boolean;
+  hiddenCurves: string[]; reviewWindow: [number, number] | null;
   details: (number | null)[]; explorer?: ExplorerState;
   unitScroll: number[]; tableLeft: number; journalOpen: boolean;
 };
@@ -34,7 +33,6 @@ type Page = {
   match: number | null; scope: PlayerScope | null; filter: Partial<StudyFilter>;
   historyLimit: number; historyScroll: number; direct: boolean;
   career: CareerView;
-  comparison: ComparisonPin | null;
   historyExpanded: boolean; report: ReportReturn | null;
   replay: ReplayTarget | null;
 };
@@ -51,8 +49,8 @@ const replayId = requestedId("replay");
 const page = shallowRef<Page>({
   tab: tabs.find(t => t === params.get("tab")) ?? "match", source: "local", player: requestedId("player"),
   preview: null, match: requestedId("match"), scope: null, filter: {}, historyLimit: historyPageSize, historyScroll: 0, direct: requestedId("match") != null,
-  comparison: null, historyExpanded: false, report: null,
-  career: { accountId: null, days: 30, group: "maps", limit: careerPageSize, scroll: 0 },
+  historyExpanded: false, report: null,
+  career: { accountId: null, days: 30, group: "daily", limit: careerPageSize, scroll: 0 },
   replay: replayId == null ? null : { id: replayId, observer: requestedId("observer") },
 });
 const visits = shallowRef<Page[]>([]);
@@ -64,10 +62,6 @@ export const playerPreview = computed(() => page.value.preview);
 export const careerView = computed({
   get: () => page.value.career,
   set: (career: CareerView) => { page.value = { ...page.value, career }; },
-});
-export const historyComparison = computed({
-  get: () => page.value.comparison,
-  set: (comparison: ComparisonPin | null) => { page.value = { ...page.value, comparison }; },
 });
 export const historyFilter = computed(() => page.value.filter);
 // 独立查看允许未索引的比赛；openStudyHistory 指定的比赛仍须满足其范围。
@@ -125,7 +119,7 @@ export function openStudyHistory(input: Partial<StudyFilter>, match: number | nu
   const scope = id == null ? null : {
     id, name: playerName ?? (historyPlayer.value?.id === id ? historyPlayer.value.name : "ID " + id),
   };
-  visit({ tab: "history", comparison: null, filter, scope, match, direct: false, historyLimit: historyPageSize, historyScroll: 0 });
+  visit({ tab: "history", filter, scope, match, direct: false, historyLimit: historyPageSize, historyScroll: 0 });
 }
 export function openPlayerHistory(id: number, name: string) {
   openStudyHistory({ player: id }, null, name);
@@ -137,7 +131,7 @@ export function selectMatch(match: number, direct = false) {
   visit({ match, direct });
 }
 export function openMatch(id: number) {
-  visit({ tab: "history", comparison: null, filter: {}, scope: null, match: id, direct: true, historyLimit: historyPageSize, historyScroll: 0 });
+  visit({ tab: "history", filter: {}, scope: null, match: id, direct: true, historyLimit: historyPageSize, historyScroll: 0 });
 }
 export function openReplay(replay: ReplayTarget, report?: ReportReturn) {
   if (report) page.value = { ...page.value, report };

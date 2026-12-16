@@ -29,13 +29,18 @@ test('ratings use actual observations in order, keeping the first known before a
   assert.deepEqual(eloSeries([{ matchId: 4, at: null, before: 12, after: null }]), []);
 });
 
-test('radar comparisons use one calibrated scale and never fill unknown axes as zero', () => {
+test('both teams share a scale while the reference remains a regular polygon', () => {
   const { radarSeries } = loadTs('../src/main/career/performance.ts');
   const axes = [{ low: 0, median: 20, base: 40 }, { low: 0, median: 100, base: 200, lowerIsBetter: true }];
-  const values = radarSeries(axes, [80, null], [20, 0]);
-  assert.deepEqual(values, { current: [1, null], reference: [.25, .5] });
-  assert.deepEqual(radarSeries(axes, [0, 50]), { current: [0, .75], reference: [.5, .5] });
-  assert.deepEqual(radarSeries(axes, [null, 100], [null, 50]), { current: [null, .5], reference: [null, .75] });
+  assert.deepEqual(radarSeries(axes, [80, null], [20, 0]),
+    { current: [1, null], comparison: [.25, .5], reference: [.25, .25] });
+  assert.deepEqual(radarSeries(axes, [0, 50]).current, [0, .75]);
+  assert.deepEqual(radarSeries(axes, [null, 100], [null, 50]),
+    { current: [null, .5], comparison: [null, .75], reference: [.5, .5] });
+  const secondaryOnly = radarSeries(axes, [], [80, null]);
+  assert.deepEqual(secondaryOnly.current, [null, null]);
+  assert.deepEqual(secondaryOnly.comparison, [1, null]);
+  assert.deepEqual(secondaryOnly.reference, [.25, .25]);
 });
 
 test('development fixture includes real fight measurements in both period radars', () => {

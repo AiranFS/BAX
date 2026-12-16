@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { tr } from "../../i18n/vue";
 import type { StudyTotals } from "../../shared/bindings/StudyTotals";
-import { ratingLabel, winRateLabel } from "./labels";
+import { eloLabel, winRateLabel } from "./labels";
 
 defineProps<{ totals: StudyTotals }>();
 </script>
@@ -22,8 +22,8 @@ defineProps<{ totals: StudyTotals }>();
       <span>{{ tr("仅远端战报") }} {{ totals.remoteOnly }}</span>
       <span>{{ tr("时间未知") }} {{ totals.total - totals.dated }}</span>
       <span>{{ tr("已记录组队") }} {{ totals.knownQueue }}</span>
-      <span>{{ tr("ELO 变化") }} {{ ratingLabel(totals.ratingDelta, true) }} ({{ totals.rated }})</span>
-      <span>{{ tr("ELO 峰值") }} {{ ratingLabel(totals.peakRating) }}</span>
+      <span>{{ tr("ELO 变化") }} {{ eloLabel(totals.ratingDelta, true) }} ({{ totals.rated }})</span>
+      <span>{{ tr("ELO 峰值") }} {{ eloLabel(totals.peakRating) }}</span>
       <span>{{ tr("有表现数据") }} {{ totals.performanceSamples }}</span>
       <span>{{ tr("已识别专精") }} {{ totals.identifiedSpecs }}</span>
       <span>{{ tr("已识别阵营") }} {{ totals.identifiedFaction }}</span>

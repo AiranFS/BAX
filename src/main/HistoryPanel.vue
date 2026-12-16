@@ -10,7 +10,7 @@ import MatchTag from "../shared/MatchTag.vue";
 import HistoryLogToolbar from "./HistoryLogToolbar.vue";
 import { useHistoryReplayStatus } from "./useHistoryReplayStatus";
 import {
-  clearHistoryPlayer, directMatch, historyComparison, historyFilter, historyLimit, historyPageSize as PAGE, historyPlayer,
+  clearHistoryPlayer, directMatch, historyFilter, historyLimit, historyPageSize as PAGE, historyPlayer,
   historyExpanded as expanded, historyQuery as query, historyScroll, openStudyHistory, selectMatch, selectedMatch,
 } from "./navigation";
 import { activeFilters, lookupId } from "./study/filters";
@@ -19,7 +19,7 @@ import { describeFilters } from "./study/labels";
 import JournalControls from "./study/JournalControls.vue";
 import StudyFilters from "./study/StudyFilters.vue";
 import StudyExport from "./study/StudyExport.vue";
-import CompareMatches from "./study/CompareMatches.vue";
+import { canShareReport } from "./study/share";
 import StudySummary from "./study/StudySummary.vue";
 
 // 战后分析带着图表库，打开这一页时才加载
@@ -127,7 +127,6 @@ watch(
     if (account !== previous && historyFilter.value.accountId == null) {
       page.value = null;
       confirmed.value = null;
-      historyComparison.value = null;
       ++lookupSequence;
       fetching.value = false;
       lookupError.value = "";
@@ -292,16 +291,16 @@ function reportTitle(row: StudyRow): string | undefined {
       <p v-else-if="!rows.length && !failure" class="hint">{{ tr("还没有比赛记录。展开「日志」可导入历史比赛。") }}</p>
     </section>
     <ReportView v-if="reportId != null" :id="reportId" :row="reportRow" @requested="load()">
-      <template #actions="{ radar, strength }">
+      <template #actions="{ radar }">
         <JournalControls :key="reportId" :id="reportId" :row="reportRow" />
-        <CompareMatches :row="reportRow" :radar="radar ?? undefined" :strength="strength" :disabled="loading || resolving || !!failure" />
+        <StudyExport v-if="reportRow && canShareReport(reportRow)" :row="reportRow" :radar="radar ?? undefined"
+          :disabled="loading || resolving || !!failure || !radar" />
       </template>
     </ReportView>
     <section v-else class="card empty">
       <div class="row"><h2>{{ tr("战报") }}</h2><HistoryLogToolbar :match-id="null" /></div>
       <p v-if="loading || resolving" class="hint" role="status">{{ tr("正在查询…") }}</p>
-      <button v-if="historyComparison" type="button" @click="historyComparison = null">{{ tr("清空对比") }}</button>
-      <p v-else-if="!loading && !resolving && !filtered" class="hint">{{ tr("请选择一场比赛。") }}</p>
+      <p v-if="!loading && !resolving && !filtered" class="hint">{{ tr("请选择一场比赛。") }}</p>
     </section>
   </div>
 </template>

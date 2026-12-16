@@ -275,7 +275,7 @@ function date(at: number | null | undefined): string {
 function eloDelta(p: PlayerReport): string {
   if (view.value?.mode !== "ranked" || p.oldRating == null || p.newRating == null) return "";
   const d = Math.round(p.newRating - p.oldRating);
-  return d > 0 ? `+${d}` : String(d);
+  return d === 0 ? "±0" : d > 0 ? `+${d}` : String(d);
 }
 
 // ------------------------------------------------------------ 图表
@@ -434,7 +434,7 @@ function pendingText(row: StudyRow | null | undefined): string {
           <template v-for="t in view.analysis.teams.filter((x) => x.team === team)" :key="t.team">
             <div class="row">
               <strong>{{ teamLabel(team) }}</strong>
-              <span class="hint">{{ tr("{0} 人 · 均分 {1}", t.players, rating(t.avgRating)) }}</span>
+              <span class="hint">{{ tr("{0} 人 · 平均 ELO {1}", t.players, rating(t.avgRating)) }}</span>
             </div>
             <table v-if="t.players" class="team-stats" :aria-label="tr('{0}玩家战绩', teamLabel(team))">
               <thead>

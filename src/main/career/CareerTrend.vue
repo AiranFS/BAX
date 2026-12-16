@@ -3,11 +3,10 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { tr } from "../../i18n/vue";
 import type { CareerSummary } from "../../shared/bindings/CareerSummary";
 import { openStudyHistory } from "../navigation";
-import { ratingLabel } from "../study/labels";
+import { eloLabel } from "../study/labels";
 import { dailyAxis } from "./trend";
 
-const props = defineProps<{ summary: CareerSummary; showLink?: boolean }>();
-defineEmits<{ daily: [] }>();
+const props = defineProps<{ summary: CareerSummary }>();
 const chart = ref<HTMLElement>();
 const width = ref(40);
 let observer: ResizeObserver | undefined;
@@ -23,16 +22,16 @@ const active = ref<string>();
 // 每个柱位对应一个有记录的比赛日。按可读字号截取最近几天，更早的日期从明细进入。
 const recent = computed(() => {
   const tail = props.summary.daily.slice(-14);
-  const cellWidth = Math.max(4.4, ...tail.map(d => ratingLabel(d.totals.ratingDelta, true).length * .75 + .8));
+  const cellWidth = Math.max(4.4, ...tail.map(d => eloLabel(d.totals.ratingDelta, true).length * .75 + .8));
   return tail.slice(-Math.max(1, Math.floor(width.value / cellWidth)));
 });
 const hasElo = computed(() => recent.value.some(d => d.totals.ratingDelta != null));
 const days = computed(() => recent.value.map(({ key, totals: t }) => {
   const value = hasElo.value ? t.ratingDelta : t.total;
-  const label = ratingLabel(value, hasElo.value);
+  const label = eloLabel(value, hasElo.value);
   const details = [key, tr("{0} 胜 {1} 负 {2} 平", t.wins, t.losses, t.draws)];
   if (t.cancelled || t.unknown) details.push(tr("取消 {0} · 未判定 {1}", t.cancelled, t.unknown));
-  details.push(tr("净 ELO") + " " + ratingLabel(t.ratingDelta, true) + " (" + t.rated + "/" + t.total + ")");
+  details.push(tr("净 ELO") + " " + eloLabel(t.ratingDelta, true) + " (" + t.rated + "/" + t.total + ")");
   return { key, value, label, text: details.join(" · ") };
 }));
 const axis = computed(() => dailyAxis(days.value.map(d => d.value)));
@@ -44,7 +43,6 @@ const selected = computed(() => days.value.find(d => d.key === active.value) ?? 
     <div class="row">
       <h2>{{ hasElo ? tr("每日净 ELO") : tr("每日场次") }}</h2>
       <span v-if="days.length" class="hint">{{ tr("最近 {0} / {1} 个比赛日", days.length, summary.daily.length) }}</span>
-      <button v-if="showLink !== false && days.length" type="button" class="link" @click="$emit('daily')">{{ tr("查看逐日战绩") }}</button>
     </div>
     <p v-if="!days.length" class="hint">{{ tr("时间未知，暂无逐日战绩。") }}</p>
     <div v-else-if="days.length <= 2" class="sparse">

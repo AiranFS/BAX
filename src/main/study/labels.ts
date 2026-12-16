@@ -12,6 +12,10 @@ export function ratingLabel(value: number | null | undefined, delta = false) {
   return (delta ? changes : values).value.format(value);
 }
 
+export function eloLabel(value: number | null | undefined, delta = false) {
+  return ratingLabel(value == null ? null : Math.round(value) || 0, delta);
+}
+
 export function metricLabel(value: number | null, decimals = 0) {
   return value == null ? "–" : value.toLocaleString(locale.value, { maximumFractionDigits: decimals });
 }
@@ -34,7 +38,7 @@ export const studyLabels = {
   mode: { ranked: "排位", custom: "自定义", pve: "PvE", unknown: "模式未确认" },
   outcome: { win: "胜利", loss: "失败", draw: "平局", cancelled: "准备阶段取消", unknown: "胜负未判定" },
   faction: { us: "美军", ru: "俄军", mixed: "混编" },
-  queue: { solo: "单排", party: "组排", unknown: "未记录组队" },
+  queue: { solo: "单排", party: "组排", unknown: "未识别" },
   relation: { teammate: "同队", opponent: "对手", other: "其他关系" },
   report: { ready: "有战报", missing: "缺战报（不含取消）", pending: "等战报", gaveUp: "已停止获取", none: "未请求", cancelled: "准备阶段取消" },
 } as const;

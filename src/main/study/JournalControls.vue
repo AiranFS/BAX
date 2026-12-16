@@ -76,8 +76,10 @@ async function save() {
           <input v-model="editor.draft.tags" type="text" :placeholder="tr('用逗号分隔标签')" :disabled="editor.busy" />
         </label>
         <label>{{ tr("组队方式") }}
-          <select v-model="editor.draft.queue" :disabled="editor.busy">
-            <option v-for="(name,key) in studyLabels.queue" :key="key" :value="key">{{ tr(name) }}</option>
+          <select v-model="editor.draft.queue" :disabled="editor.busy" :title="tr('手动标记优先于自动识别。')">
+            <option value="unknown">{{ tr("自动识别：{0}", tr(studyLabels.queue[row?.detectedQueue ?? "unknown"])) }}</option>
+            <option value="solo">{{ tr("单排") }}</option>
+            <option value="party">{{ tr("组排") }}</option>
           </select>
         </label>
       </div>

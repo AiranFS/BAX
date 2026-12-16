@@ -7,7 +7,7 @@
   "已显示 {0} 人": "Showing {0} player",
   "同场 {0} 次": "{0} encounter",
   "有 {0} 次出兵缺少实际价格，按目录基础价估算。": "The actual price is missing for {0} deployment. Its value uses the catalog base price.",
-  "{0} 人 · 均分 {1}": "{0} player · Avg. {1}",
+  "{0} 人 · 平均 ELO {1}": "{0} player · Avg. ELO {1}",
   "{0} 条摧毁记录": "{0} kill record",
   "全场 · {0} 次出兵": "Full match · {0} deployment",
   "{0} 次 · {1}–{2}": "{0} deployment · {1}–{2}",

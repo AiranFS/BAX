@@ -165,9 +165,9 @@ test('opening a player refreshes missing or day-old data once and keeps manual r
   } finally { app.unmount(); }
 });
 
-test('large co-player lists keep every row in order, clamp after refresh and reset on player changes', async () => {
+test('co-player search covers the whole roster by name or ID and resets on player changes', async () => {
   const player = ref(101);
-  const peers = Array.from({ length: 5003 }, (_, i) => ({ id: 9000 - i, name: null, games: 3 }));
+  const peers = Array.from({ length: 5003 }, (_, i) => ({ id: 9000 - i, name: i === 5002 ? 'Alpha星' : null, games: 3 }));
   let count = peers.length;
   const panel = component('PlayerDetailView', {
     useSnapshot: () => shallowRef(snapshotData()),
@@ -178,19 +178,23 @@ test('large co-player lists keep every row in order, clamp after refresh and res
   try {
     await flush();
     const state = app._instance.subTree.component.setupState;
-    assert.ok(state.visibleCoPlayers?.length >= 30 && state.visibleCoPlayers.length <= 100, 'render only the first few dozen rows');
-    const ids = [];
-    for (let page = 1; page <= state.coPlayerPages; page++) {
-      state.coPlayerPage = page;
-      ids.push(...state.visibleCoPlayers.map(p => p.id));
-    }
-    assert.deepEqual(ids, peers.map(p => p.id));
+    assert.equal(state.filteredCoPlayers.length, 5003);
+    assert.ok(state.visibleCoPlayers.length < 100);
+    state.coPlayerQuery = ' ALpha星 ';
+    await flush();
+    assert.equal(state.visibleCoPlayers.length, 1);
+    assert.equal(state.visibleCoPlayers[0].id, 3998);
+    state.coPlayerQuery = '3998';
+    assert.equal(state.filteredCoPlayers[0].id, 3998);
     count = 105;
     await state.load();
     await flush();
-    assert.equal(state.visibleCoPlayers.at(-1).id, peers[104].id);
+    assert.equal(state.filteredCoPlayers.length, 0);
+    state.coPlayerQuery = '8999';
+    assert.equal(state.filteredCoPlayers[0].id, 8999);
     player.value = 102;
     await flush();
+    assert.equal(state.coPlayerQuery, '');
     assert.equal(state.visibleCoPlayers[0].id, peers[0].id);
   } finally { app.unmount(); }
 });
@@ -267,7 +271,7 @@ function historyNavigation(query = '', selectedMatch = ref(null)) {
   const directMatch = ref(false);
   return {
     selectedMatch, selectMatch(id, direct) { selectedMatch.value = id; directMatch.value = direct; },
-    historyComparison: shallowRef(null), historyFilter: shallowRef({ query }), historyPlayer: ref(null), historyQuery: ref(query),
+    historyFilter: shallowRef({ query }), historyPlayer: ref(null), historyQuery: ref(query),
     historyLimit: ref(100), historyPageSize: 100, historyExpanded: ref(false), historyScroll: ref(0), directMatch,
   };
 }
@@ -409,7 +413,7 @@ test('unchanged background refreshes preserve the export dialog and in-flight sa
   } finally { app.unmount(); }
 });
 
-test('default account changes clear export scope, comparison and old perspective before replacement rows arrive', async () => {
+test('default account changes clear export scope and old perspective before replacement rows arrive', async () => {
   const nav = historyNavigation();
   nav.historyFilter.value = { personal: true };
   const snapshot = shallowRef({ ...snapshotData(), selfId: 17 });
@@ -426,13 +430,11 @@ test('default account changes clear export scope, comparison and old perspective
   try {
     await flush();
     const state = app._instance.setupState;
-    nav.historyComparison.value = { accountId: 17, matchId: 55 };
     assert.equal(state.reportRow.selfId, 17);
     snapshot.value = { ...snapshot.value, selfId: 18 };
     await flush();
     assert.equal(state.page, null);
     assert.equal(state.reportRow, null);
-    assert.equal(nav.historyComparison.value, null);
     finish(); await flush();
     assert.equal(state.reportRow.selfId, 18);
   } finally { app.unmount(); }
@@ -1044,9 +1046,8 @@ test('player batches read only newly visible or invalidated IDs, including missi
   } finally { scope.stop(); }
 });
 
-test('report focus follows the match, keeps sharing personal, and discards stale account baselines', async () => {
+test('report opens with both teams and drill-down preserves the owner for shares', async () => {
   const row = ref({matchId: 771, selfId: 1, report: {state:'ready'}});
-  const pending = [];
   const report = component('ReportView', {
     useSnapshot: () => shallowRef(snapshotData()), archivedReplay: shallowRef(null), errorText: String, commands: {
       matchReport: async matchId => ({matchId, mode: matchId === 771 ? 'ranked' : 'custom', analysis: {
@@ -1056,7 +1057,6 @@ test('report focus follows the match, keeps sharing personal, and discards stale
           destructionScore:1000*id, lossesScore:0, spawnedScore:6000, deployedValue:3000, objectives:null,
         })),
       }}),
-      careerSummary: filter => new Promise(resolve => pending.push({filter,resolve})),
       matchDestructions: async () => null, hasMatchReplay: async () => false,
     },
   }, {
@@ -1071,7 +1071,8 @@ test('report focus follows the match, keeps sharing personal, and discards stale
   try {
     await flush();
     const state = app._instance.subTree.component.setupState;
-    assert.equal(state.focusPlayer.id,1);
+    assert.ok(state.focusPlayer == null);
+    state.focusId = 1;
     assert.equal(state.performance.delta,20);
     assert.deepEqual([...state.performance.radar.combat],[1500,null,0,200]);
     assert.equal(state.performance.radar.preferences[3],100);
@@ -1080,18 +1081,13 @@ test('report focus follows the match, keeps sharing personal, and discards stale
     assert.equal(state.personalRadar.combat[0],1500);
     row.value = {...row.value, matchId:772};
     await flush();
-    assert.equal(state.focusPlayer.id,1);
+    assert.ok(state.focusPlayer == null);
+    state.focusId = 1;
     assert.equal(state.performance.elo,null);
     assert.equal(state.performance.delta,null);
     row.value = {...row.value, selfId:2};
     await flush();
-    assert.equal(state.focusPlayer.id,2);
-    assert.equal(pending.at(-1).filter.accountId,2);
-    assert.equal(pending.at(-1).filter.mode,'ranked');
-    for (const {filter,resolve} of pending.reverse()) resolve({filter,radar:{games:1,combat:[filter.accountId]}});
-    await flush();
-    assert.equal(state.baseline.combat[0],2);
-    state.focusId = 1;
-    assert.equal(state.baseline,null);
+    assert.ok(state.focusPlayer == null);
+    assert.equal(state.personalRadar.combat[0],3000);
   } finally { app.unmount(); }
 });

@@ -15,7 +15,7 @@ const chart = computed(() => {
   if (points.length < 2) return null;
   const low = points.reduce((n, p) => Math.min(n, p.value), Infinity);
   const high = points.reduce((n, p) => Math.max(n, p.value), -Infinity);
-  const ticks = low === high ? [low] : [high, (low + high) / 2, low];
+  const ticks = [...new Set([high, (low + high) / 2, low].map(n => Math.round(n)))];
   const data = points.map((p, i) => ({ ...p, x: i * 1000 / (points.length - 1),
     y: low === high ? 55 : 5 + 100 * (high - p.value) / (high - low) }));
   return { data, ticks, line: data.map(p => p.x + "," + p.y).join(" ") };
@@ -35,7 +35,7 @@ function move(step: number) {
 }
 const caption = computed(() => {
   const p = current.value;
-  return p ? [localDay(p.at), p.phase === "before" ? tr("赛前") : tr("赛后"), ratingLabel(p.value)].join(" ") : "";
+  return p ? [localDay(p.at), p.phase === "before" ? tr("赛前") : tr("赛后"), ratingLabel(Math.round(p.value))].join(" ") : "";
 });
 </script>
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from "vue";
+import { computed } from "vue";
 import CareerTrend from "./CareerTrend.vue";
 import { tr } from "../../i18n/vue";
 import type { CareerSummary } from "../../shared/bindings/CareerSummary";
@@ -16,7 +16,7 @@ const missing = computed(() => group.value === "teammates" ? 0 :
 const limit = computed(() => view.value.limit);
 const visible = computed(() => rows.value.slice(0, limit.value).map(row =>
   ({ ...row, ...careerStats(row.totals) })));
-const tools = ref<HTMLElement>();
+const daily = computed(() => !hasTrend.value || view.value.timeScale === "day");
 
 function describe(r: typeof visible.value[number]) {
   const t = r.totals;
@@ -26,32 +26,30 @@ function describe(r: typeof visible.value[number]) {
 }
 
 function choose(key: CareerView["group"]) {
-  view.value = { ...view.value, group: key, trend: false, limit: careerPageSize };
+  view.value = { ...view.value, group: key, limit: careerPageSize };
 }
-async function showDays() {
-  choose("daily");
-  await nextTick();
-  tools.value?.querySelector<HTMLButtonElement>("[aria-pressed=true]")?.focus();
-  tools.value?.scrollIntoView({ block: "nearest" });
+function setScale(timeScale: "match" | "day") {
+  view.value = { ...view.value, timeScale, limit: careerPageSize };
 }
-
 </script>
 
 <template>
   <section class="breakdown">
-    <div ref="tools" class="groups" role="group" :aria-label="tr('分组')">
-      <button type="button" :aria-pressed="view.trend !== false" @click="view = { ...view, trend: true }">{{ tr("ELO 走势") }}</button>
-      <button v-for="(name, key) in groups" :key="key" type="button" :aria-pressed="view.trend === false && group === key"
-        @click="choose(key)">{{ tr(name) }}</button>
+    <div class="breakdown-tools">
+      <div class="groups" role="group" :aria-label="tr('分组')">
+        <button v-for="(name, key) in groups" :key="key" type="button" :aria-pressed="group === key"
+          @click="choose(key)">{{ key === "daily" ? tr("ELO 走势") : tr(name) }}</button>
+      </div>
+      <div v-if="group === 'daily'" class="scale-switch" role="group" :aria-label="tr('ELO 走势')">
+        <button type="button" :aria-pressed="!daily" :disabled="!hasTrend" @click="setScale('match')">{{ tr("按局") }}</button>
+        <button type="button" :aria-pressed="daily" @click="setScale('day')">{{ tr("按天") }}</button>
+      </div>
     </div>
-    <template v-if="view.trend !== false">
-      <slot v-if="hasTrend" />
-      <CareerTrend v-else :summary="summary" @daily="showDays" />
-    </template>
+    <slot v-if="group === 'daily' && !daily" />
     <template v-else>
-      <CareerTrend v-if="group === 'daily'" :show-link="false" :summary="summary" @daily="showDays" />
-      <p v-if="group === 'teammates'" class="hint">{{ tr("队友按共同参赛场次排列，最多 50 人。组队方式以比赛备注为准。") }}</p>
-      <p v-if="group === 'queues'" class="hint">{{ tr("单排和组排仅统计主动标注的比赛，其他场次列为未记录。") }}</p>
+      <CareerTrend v-if="group === 'daily'" :summary="summary" />
+      <p v-if="group === 'teammates'" class="hint">{{ tr("按共同参赛场次排列，最多显示 50 名队友。") }}</p>
+      <p v-if="group === 'queues'" class="hint">{{ tr("按排位前的大厅记录识别，手动标记优先。缺少可靠记录的比赛归入「未识别」。") }}</p>
       <p v-if="missing" class="hint">{{ tr("未收录 {0} 场的分组信息", missing) }}</p>
       <template v-if="visible.length">
         <div class="columns">
@@ -86,7 +84,12 @@ async function showDays() {
 
 <style scoped>
 .breakdown :deep(.trend) { margin-top: 1em; }
-.groups { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--bax-border); }
+.breakdown-tools { display: flex; align-items: center; flex-wrap: wrap; gap: .4em; border-bottom: 1px solid var(--bax-border); }
+.groups { display: flex; flex-wrap: wrap; }
+.scale-switch { margin-left: auto; display: flex; gap: 1px; padding: 2px; background: var(--bax-surface-2); border-radius: var(--bax-radius-sm); }
+.scale-switch button { padding: .25em .75em; font-size: .92em; color: var(--bax-soft); border-color: transparent; background: none; }
+.scale-switch button:hover { background: var(--bax-row-hover); }
+.scale-switch [aria-pressed=true] { background: var(--bax-selected-bg); color: var(--bax-accent-text); border-color: var(--bax-border); font-weight: 620; }
 .groups button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: .57em .95em; color: var(--bax-soft); }
 .groups button:hover { color: var(--bax-fg); background: var(--bax-row-hover); }
 .groups [aria-pressed=true] { font-weight: 600; border-color: var(--bax-accent); color: var(--bax-accent-text); }

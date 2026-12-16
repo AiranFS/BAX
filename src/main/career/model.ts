@@ -4,12 +4,12 @@ import type { StudyTotals } from "../../shared/bindings/StudyTotals";
 import { tr } from "../../i18n/vue";
 import { mapLabel } from "../../shared/format";
 import { rangeDays } from "../study/filters";
-import { ratingLabel, specLabel, studyLabels, winRateLabel } from "../study/labels";
+import { eloLabel, specLabel, studyLabels, winRateLabel } from "../study/labels";
 
 export const periods = [7, 30, 90, 0] as const;
 export const groups = {
-  maps: "地图", factions: "阵营", specs: "专精组合", versions: "游戏版本",
-  teammates: "常用队友", queues: "组队方式", daily: "日期",
+  daily: "日期", maps: "地图", factions: "阵营", specs: "专精组合", versions: "游戏版本",
+  teammates: "常见队友", queues: "组队方式",
 } as const;
 export type CareerView = {
   accountId: number | null;
@@ -18,7 +18,7 @@ export type CareerView = {
   limit: number;
   scroll: number;
   methodOpen?: boolean;
-  trend?: boolean;
+  timeScale?: "match" | "day";
 };
 
 export function careerFilter(accountId: number | null, days: CareerView["days"], now = new Date()): Partial<StudyFilter> {
@@ -26,7 +26,7 @@ export function careerFilter(accountId: number | null, days: CareerView["days"],
 }
 
 export function careerStats(t: StudyTotals) {
-  return { decided: t.wins + t.losses, winRate: winRateLabel(t.winRate), change: ratingLabel(t.ratingDelta, true) };
+  return { decided: t.wins + t.losses, winRate: winRateLabel(t.winRate), change: eloLabel(t.ratingDelta, true) };
 }
 
 /** 用服务端实际采用的本人和时间范围下钻；显示名仅作标签，保留原始键。 */

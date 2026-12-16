@@ -8,29 +8,25 @@ import { commands, useSnapshot } from "../../shared/engine";
 import { includesStrength, ratingMode } from "../../shared/player-display";
 import { usePlayerValues } from "../../shared/usePlayerValues";
 import { ratio } from "../../shared/format";
-import { metricLabel, ratingLabel, studyLabels, winRateLabel } from "../study/labels";
+import { metricLabel, eloLabel, studyLabels, winRateLabel } from "../study/labels";
 import { valueRatio, type PerformanceStats, type RadarValues } from "./performance";
 import PerformanceRadar from "./PerformanceRadar.vue";
 
 const props = defineProps<{
   strength?: StrengthRating | null;
   playerId?: number | null;
-  name?: string;
   elo?: number | null;
   before?: number | null;
   delta?: number | null;
-  result?: string;
-  tone?: "win" | "loss" | "neutral";
   stats: PerformanceStats;
   radar: RadarValues;
-  baseline?: RadarValues | null;
-  career?: CareerSummary;
+  career: CareerSummary;
   recent?: StudyRow[];
 }>();
 const snapshot = useSnapshot();
 const compare = ref(true);
 const requested = ref(false);
-const automatic = computed(() => includesStrength(ratingMode(snapshot.value, props.career ? "profile" : "history")));
+const automatic = computed(() => includesStrength(ratingMode(snapshot.value, "profile")));
 watch([() => props.playerId, automatic], () => { requested.value = false; });
 const manual = usePlayerValues(() => requested.value && !automatic.value && props.playerId != null ? [props.playerId] : [], commands.strengthRatings);
 const strength = computed(() => props.strength ?? (props.playerId != null ? manual.value[props.playerId] : null));
@@ -41,24 +37,23 @@ const hint = computed(() => {
     s.matches < 20 && tr("不到 20 场比赛，等级仅供参考")].filter(Boolean).join("\n");
 });
 const streak = computed(() => {
-  if (!props.career?.totals.dated) return "–";
+  if (!props.career.totals.dated) return "–";
   const n = props.career.streaks.current;
   return n > 0 ? tr("{0} 连胜", n) : n < 0 ? tr("{0} 连败", -n) : tr("已中断");
 });
 const form = computed(() => (props.recent ?? []).filter(r => r.at != null).slice(0, 10).reverse());
-const winRate = computed(() => winRateLabel(props.career?.totals.winRate ?? null, true));
+const winRate = computed(() => winRateLabel(props.career.totals.winRate ?? null, true));
 const kd = computed(() => ratio(valueRatio(props.stats)));
 const metrics = computed(() => {
   const s = props.stats;
   const fmt = metricLabel;
   return [
     [tr("摧毁分"), fmt(s.destructionScore)], [tr("损失分"), fmt(s.lossScore)], [tr("出兵分"), fmt(s.spawnedScore)],
-    ...(props.career ? [[tr("价值比"), kd.value]] : []),
+    [tr("价值比"), kd.value],
     [tr("击毁 / 损失"), fmt(s.kills, 1) + " / " + fmt(s.losses, 1)],
     [tr("占点"), fmt(s.objectives, 1)], [tr("补给队友") + " (kg)", fmt(s.suppliedAllies)],
   ];
 });
-const reference = computed(() => props.baseline ? tr("本人近 30 天") : tr("参考基准"));
 </script>
 
 <template>
@@ -74,51 +69,37 @@ const reference = computed(() => props.baseline ? tr("本人近 30 天") : tr("�
         </div>
       </div>
       <div class="kpi">
-        <span>{{ career ? tr("当前 ELO") : tr("赛后 ELO") }}</span>
-        <strong>{{ ratingLabel(elo) }}
-          <em v-if="delta != null" :class="{ win: delta > 0, loss: delta < 0 }" :title="tr('净 ELO')">{{ delta === 0 ? "±0" : ratingLabel(delta, true) }}</em>
+        <span>{{ tr("当前 ELO") }}</span>
+        <strong>{{ eloLabel(elo) }}
+          <em v-if="delta != null" :class="{ win: delta > 0, loss: delta < 0 }" :title="tr('净 ELO')">{{ delta === 0 ? "±0" : eloLabel(delta, true) }}</em>
         </strong>
-        <small>{{ career ? tr("期初") : tr("赛前") }} {{ ratingLabel(before) }}</small>
+        <small>{{ tr("期初") }} {{ eloLabel(before) }}</small>
       </div>
-      <template v-if="career">
-        <div class="kpi">
-          <span>{{ tr("排位胜率") }}</span>
-          <strong>{{ winRate }}</strong>
-          <small>{{ tr("{0} 胜 {1} 负 {2} 平", career.totals.wins, career.totals.losses, career.totals.draws) }}</small>
-        </div>
-        <div class="kpi">
-          <span>{{ form.length ? tr("最近 {0} 场", form.length) : tr("当前连胜 / 连败") }}</span>
-          <strong class="verdict">{{ streak }}</strong>
-          <small class="form">
-            <i v-for="r in form" :key="r.matchId" :class="r.outcome" role="img"
-              :title="tr(studyLabels.outcome[r.outcome])" :aria-label="tr(studyLabels.outcome[r.outcome])" />
-          </small>
-        </div>
-      </template>
-      <template v-else>
-        <div class="kpi">
-          <span>{{ tr("比赛结果") }}</span>
-          <strong class="verdict" :class="tone">{{ result || "–" }}</strong>
-          <small class="name" :title="name">{{ name }}</small>
-        </div>
-        <div class="kpi">
-          <span>{{ tr("本场价值比") }}</span>
-          <strong>{{ kd }}</strong>
-          <small>{{ tr("摧毁") }} {{ stats.kills ?? "–" }}　{{ tr("损失") }} {{ stats.losses ?? "–" }}</small>
-        </div>
-      </template>
+      <div class="kpi">
+        <span>{{ tr("排位胜率") }}</span>
+        <strong>{{ winRate }}</strong>
+        <small>{{ tr("{0} 胜 {1} 负 {2} 平", career.totals.wins, career.totals.losses, career.totals.draws) }}</small>
+      </div>
+      <div class="kpi">
+        <span>{{ form.length ? tr("最近 {0} 场", form.length) : tr("当前连胜 / 连败") }}</span>
+        <strong class="verdict">{{ streak }}</strong>
+        <small class="form">
+          <i v-for="r in form" :key="r.matchId" :class="r.outcome" role="img"
+            :title="tr(studyLabels.outcome[r.outcome])" :aria-label="tr(studyLabels.outcome[r.outcome])" />
+        </small>
+      </div>
     </div>
     <div class="legend">
-      <span><i />{{ career ? tr("区间场均") : tr("本场") }}</span>
-      <button type="button" :aria-pressed="compare" @click="compare = !compare"><i />{{ reference }}</button>
+      <span><i />{{ tr("区间场均") }}</span>
+      <button type="button" :aria-pressed="compare" @click="compare = !compare"><i />{{ tr("参考基准") }}</button>
       <div class="scope"><slot name="scope" /></div>
     </div>
     <slot name="method" />
     <div class="graphs">
-      <PerformanceRadar :values="radar.combat" :baseline="baseline?.combat" :compare="compare" :reference-label="reference" />
-      <PerformanceRadar preference :values="radar.preferences" :baseline="baseline?.preferences" :compare="compare" :reference-label="reference" />
+      <PerformanceRadar :values="radar.combat" :compare="compare" :reference-label="tr('参考基准')" />
+      <PerformanceRadar preference :values="radar.preferences" :compare="compare" :reference-label="tr('参考基准')" />
       <section class="metrics">
-        <h3>{{ career ? tr("场均数据") : tr("本场数据") }}</h3>
+        <h3>{{ tr("场均数据") }}</h3>
         <dl>
           <div v-for="[key, value] in metrics" :key="key"><dt>{{ key }}</dt><dd>{{ value }}</dd></div>
         </dl>
@@ -147,7 +128,6 @@ const reference = computed(() => props.baseline ? tr("本人近 30 天") : tr("�
 .kpi strong { font-size: clamp(1.45em, 3.1cqi, 2.3em); line-height: 1.15; letter-spacing: -.02em; font-weight: 680; }
 .kpi em { font-style: normal; font-size: max(.54em, .9rem); font-weight: 630; white-space: nowrap; }
 .kpi .verdict { font-size: clamp(1.35em, 2.65cqi, 2.05em); line-height: 1.32; }
-.name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .win { color: var(--bax-good); }
 .loss { color: var(--bax-bad); }
 .form { display: flex; gap: clamp(2px, .32cqi, 5px); align-items: center; }

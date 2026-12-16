@@ -10,6 +10,8 @@ import { mapLabel } from "../shared/format";
 import { emptyFilter, localDay } from "../main/study/filters";
 import { fixtureHistory, fixtureMatches, fixtureReport, fixtureSnapshot } from "./fixture";
 
+const queueOf = (r: StudyRow) => r.journal.queue === "unknown" ? r.detectedQueue : r.journal.queue;
+
 export function demoTotals(rows: StudyRow[]): StudyTotals {
   const count = (test: (row: StudyRow) => boolean) => rows.filter(test).length;
   const wins = count(r => r.outcome === "win"), losses = count(r => r.outcome === "loss");
@@ -24,7 +26,7 @@ export function demoTotals(rows: StudyRow[]): StudyTotals {
     peakRating: ratings.length ? Math.max(...ratings) : null,
     performanceSamples: count(r => !!r.performance), identifiedSpecs: count(r => !!r.specs.length),
     identifiedFaction: count(r => !!r.faction), knownVersion: count(r => !!r.version),
-    knownQueue: count(r => r.journal.queue !== "unknown"),
+    knownQueue: count(r => queueOf(r) !== "unknown"),
   };
 }
 
@@ -72,6 +74,7 @@ export function createStudyDemo(params: URLSearchParams, hasReplay: (id: number)
           objectives: player.objectives ?? 0, suppliedAllies: player.supplyByAllies ?? 0,
           spawnedScore: player.spawnedScore,
         } : null,
+        detectedQueue: ranked && hasLocalLog && match.matchId === fixtureMatches[7].matchId ? "party" : "unknown",
         journal: read(match.matchId),
       };
     });
@@ -101,7 +104,7 @@ export function createStudyDemo(params: URLSearchParams, hasReplay: (id: number)
         && (!f.report || f.report === r.report.state || f.report === "missing" && !["cancelled","ready"].includes(r.report.state))
         && (f.hasReplay == null || f.hasReplay === (r.outcome !== "cancelled" && hasReplay(r.matchId)))
         && (f.favorite == null || f.favorite === j.favorite)
-        && (!f.tag || j.tags.includes(f.tag)) && (!f.queue || f.queue === j.queue)
+        && (!f.tag || j.tags.includes(f.tag)) && (!f.queue || f.queue === queueOf(r))
         && (!f.note || j.note.toLowerCase().includes(f.note.trim().toLowerCase()))
         && (f.hasNote == null || f.hasNote === !!j.note.trim())
         && (!query || r.matchId === Number(query) || mapLabel(r.map ?? "").toLowerCase().includes(query)
@@ -156,7 +159,7 @@ export function createStudyDemo(params: URLSearchParams, hasReplay: (id: number)
       factions: groups(facets.factions, (r, faction) => r.faction === faction),
       versions: groups(facets.versions, (r, version) => r.version === version),
       specs: groups(facets.specs, (r, specs) => String(r.specs) === String(specs)),
-      queues: groups(["solo", "party", "unknown"] as const, (r, queue) => r.journal.queue === queue),
+      queues: groups(["solo", "party", "unknown"] as const, (r, queue) => queueOf(r) === queue),
       teammates: roster.map(({ id, name }) => ({ id, name, totals: page({ ...filter, teammateId: id }).totals }))
         .filter(r => r.totals.total),
       ratings: ordered.filter(r => r.ratingBefore != null || r.ratingAfter != null)

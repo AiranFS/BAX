@@ -62,7 +62,6 @@ export function careerCard(s: CareerSummary): ShareCard | null {
   const { filter, totals: t, performance: p } = s;
   if (!t.total || filter.accountId == null) return null;
   const { decided } = careerStats(t);
-  const change = ratingLabel(integer(t.ratingDelta), true);
   const winRate = winRateLabel(t.winRate, true);
   const avg = performanceStats(s);
   const values = [avg.kills, avg.destructionScore, avg.lossScore, avg.losses, avg.objectives, avg.suppliedAllies];
@@ -71,11 +70,14 @@ export function careerCard(s: CareerSummary): ShareCard | null {
   const period = filter.from != null && filter.to != null
     ? localDay(filter.from) + "  –  " + localDay(filter.to - 1) : tr("全部时间");
   const trend = eloSeries(s.ratings).map(point => point.value);
+  // 归档可能有断档。图上标的是首尾快照差，战绩页的净 ELO 仍按已记录的逐局增减汇总。
+  const before = integer(trend[0] ?? null), after = integer(trend.at(-1) ?? null);
+  const delta = trend.length > 1 && before != null && after != null ? after - before : null;
   const record = tr("{0} 胜 {1} 负 {2} 平", t.wins, t.losses, t.draws);
   return {
     match: false, scope: period + "  /  " + tr("{0} 场", t.total), record,
     ratio: ratingLabel(valueRatio(avg)),
-    before: integer(trend[0] ?? null), after: integer(trend.at(-1) ?? null), delta: integer(t.ratingDelta), trend,
+    before, after, delta, trend,
     heading: tr("排位战绩"), period,
     title: tr("{0} 场", t.total),
     summary: record + "    /    " + tr("取消 {0} · 未判定 {1}", t.cancelled, t.unknown),
@@ -83,6 +85,6 @@ export function careerCard(s: CareerSummary): ShareCard | null {
     metrics: columns().map((label, i) => ({
       label, value: metricLabel(values[i], i === 4 || i === 0 || i === 3 ? 1 : 0), samples: counts[i],
     })),
-    footer: tr("净 ELO") + "   " + change + "   (" + t.rated + "/" + t.total + ")    ·    " + tr("仅远端战报 {0}", t.remoteOnly),
+    footer: tr("ELO 变化") + "   " + ratingLabel(delta, true) + "    ·    " + tr("仅远端战报 {0}", t.remoteOnly),
   };
 }

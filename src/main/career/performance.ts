@@ -1,7 +1,7 @@
 import type { CareerSummary } from "../../shared/bindings/CareerSummary";
 import type { FightPerformance } from "../../shared/bindings/FightPerformance";
 import type { MatchRating } from "../../shared/bindings/MatchRating";
-import { axisRatio, referenceValue, type RadarAxis } from "../../shared/player-analysis";
+import { axisRatio, type RadarAxis } from "../../shared/player-analysis";
 
 export type PerformanceStats = { [K in keyof FightPerformance]: number | null };
 export type RadarValues = { combat: (number | null)[]; preferences: (number | null)[] };
@@ -31,12 +31,12 @@ export function eloSeries(ratings: MatchRating[]) {
   return points;
 }
 
-// 共用一个比例尺；超出基准外圈时整体缩放，缺失轴留空。
-export function radarSeries(axes: RadarAxis[], values: (number | null)[], baseline?: (number | null)[]) {
+// 两队等比例缩放，虚线始终连接同半径的参考点，绝不借另一条数据线作基准。
+export function radarSeries(axes: RadarAxis[], values: (number | null)[], other?: (number | null)[]) {
   const ratios = (data: (number | null)[]) => axes.map((axis, i) =>
-    data[i] == null ? null : axisRatio(axis, data[i]));
-  const current = ratios(values), reference = ratios(baseline ?? axes.map(referenceValue));
-  const scale = Math.max(1, ...current.concat(reference).map(n => n ?? 0));
+    data[i] == null || !Number.isFinite(data[i]) ? null : axisRatio(axis, data[i]));
+  const current = ratios(values), comparison = other ? ratios(other) : [];
+  const scale = Math.max(1, ...current.concat(comparison).map(n => n ?? 0));
   const fit = (v: number | null) => v == null ? null : v / scale;
-  return { current: current.map(fit), reference: reference.map(fit) };
+  return { current: current.map(fit), comparison: comparison.map(fit), reference: axes.map(() => .5 / scale) };
 }

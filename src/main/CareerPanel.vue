@@ -10,7 +10,7 @@ import { careerPageSize, careerView as view, currentTab, openPlayer, openStudyHi
 import StudyExport from "./study/StudyExport.vue";
 import { localDay } from "./study/filters";
 import { journalChanged } from "./study/journal";
-import { ratingLabel } from "./study/labels";
+import { eloLabel } from "./study/labels";
 import { careerFilter, periods, type CareerView } from "./career/model";
 import { snapshotRange } from "./career/trend";
 import { useCareer } from "./career/read";
@@ -95,7 +95,7 @@ const when = computed(() => new Intl.DateTimeFormat(locale.value, {
       </div>
       <div v-if="summary?.filter.accountId != null && totals" class="exports">
         <StudyExport :scope="{ filter: summary.filter, total: totals.total }" :disabled="loading || !!failure" />
-        <StudyExport :career="summary" :strength="strength" :radar="summary.radar" :elo="elo" :disabled="loading || !!failure" />
+        <StudyExport :career="summary" :disabled="loading || !!failure" />
       </div>
     </div>
 
@@ -165,10 +165,10 @@ const when = computed(() => new Intl.DateTimeFormat(locale.value, {
               <button v-for="point in range.points" :key="point.matchId + point.phase" type="button"
                 :title="tr('查看比赛 {0}', point.matchId)" @click="openStudyHistory(summary.filter, point.matchId)">
                 {{ localDay(point.at) }} {{ point.phase === "before" ? tr("赛前") : tr("赛后") }}
-                <strong>{{ ratingLabel(point.value) }}</strong>
+                <strong>{{ eloLabel(point.value) }}</strong>
               </button>
               <span v-if="range.missingEnd">{{ tr("最近一场缺少赛后 ELO") }}</span>
-              <span class="peak">{{ tr("ELO 峰值") }} <strong>{{ ratingLabel(totals.peakRating) }}</strong></span>
+              <span class="peak">{{ tr("ELO 峰值") }} <strong>{{ eloLabel(totals.peakRating) }}</strong></span>
             </div>
           </CareerBreakdown>
           <section v-if="recent.length || recentFailure" class="recent">
@@ -182,7 +182,7 @@ const when = computed(() => new Intl.DateTimeFormat(locale.value, {
               <span>{{ r.map ? mapLabel(r.map) : tr("地图未知") }} <small v-if="!r.hasLocalLog" class="hint">{{ tr("远端") }}</small></span>
               <span class="hint id">ID {{ r.matchId }}</span>
               <span class="hint date">{{ r.at == null ? tr("时间未知") : when.format(r.at) }}</span>
-              <span class="delta">ELO {{ ratingLabel(r.ratingDelta, true) }}</span>
+              <span class="delta">ELO {{ eloLabel(r.ratingDelta, true) }}</span>
             </button>
           </section>
         </template>

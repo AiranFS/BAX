@@ -150,15 +150,18 @@ async function save() {
         <label>{{ tr("结束日期") }} <input v-model="to" :disabled="working" type="date" @input="preview" /></label>
         <button type="button" :disabled="working" @click="from = to = ''; preview()">{{ tr("全部时间") }}</button>
       </div>
-      <canvas v-show="description || rendering" ref="canvas" width="1200" height="720" role="img"
-        :aria-busy="rendering" :aria-label="description" :class="{ rendering }" />
+      <div class="preview">
+        <canvas ref="canvas" width="1200" height="720" role="img"
+          :aria-busy="rendering" :aria-label="description" :class="{ rendering: !description }" />
+        <span v-if="error && !description" class="hint" role="alert">{{ error }}</span>
+      </div>
     </template>
     <div v-if="previewTotal !== total && !working" class="row hint" role="status">
       {{ scope ? tr("筛选结果已更新，请核对场次。") : tr("场次已变化，保存时仍以预览图为准。") }}
       <button v-if="!scope" type="button" @click="preview">{{ tr("更新预览") }}</button>
     </div>
     <footer class="row">
-      <span v-if="error" class="error" role="alert">{{ error }}</span>
+      <span v-if="error && (scope || description)" class="error" role="alert">{{ error }}</span>
       <span v-else role="status" :class="result && result !== 'cancelled' ? 'ok' : 'hint'">
         {{ working ? tr("正在保存…") : result === "saved" ? tr("已保存") : result === "download" ? tr("已交给浏览器下载。")
           : result === "cancelled" ? tr("未选择保存位置") : "" }}
@@ -187,6 +190,9 @@ dialog::backdrop { background: #080c12bf; }
 header { justify-content: space-between; margin-bottom: .8em; }
 .dates { display: flex; flex-wrap: wrap; gap: .8em; margin-bottom: .7em; align-items: center; }
 .dates label { display: flex; gap: .4em; align-items: center; }
+.preview { display: grid; background: var(--bax-surface-2); }
+.preview > * { grid-area: 1 / 1; min-width: 0; }
+.preview .hint { place-self: center; padding: 1em; text-align: center; }
 .rendering { visibility: hidden; }
 canvas { display: block; width: 100%; max-height: calc(90vh - 12em); object-fit: contain; }
 p { margin: .5em 0; }

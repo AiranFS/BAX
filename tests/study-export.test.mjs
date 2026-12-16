@@ -4,7 +4,6 @@ import { effectScope, nextTick, shallowRef } from 'vue';
 import { loadTs } from './load-ts.mjs';
 
 const exportsApi = () => loadTs('../src/main/study/export.ts');
-const compare = () => loadTs('../src/main/study/compare.ts');
 const share = () => loadTs('../src/main/study/share.ts');
 const { createStudyDemo } = loadTs('../src/dev/study.ts');
 const demo = createStudyDemo(new URLSearchParams(), () => false);
@@ -105,66 +104,6 @@ test('career image covers the chosen range, decided sample, sparse metrics and a
   assert.equal(careerCard({ ...summary, filter: { ...summary.filter, accountId: null } }), null);
 });
 
-test('comparison reads the selected account once per pair and ignores late responses on switching or clearing', async () => {
-  const { useComparison } = compare();
-  const scope = effectScope();
-  const anchor = shallowRef({ matchId: row.matchId, accountId: row.selfId });
-  const active = shallowRef({ ...row, matchId: 20, selfTeam: 'alpha', outcome: 'loss' });
-  const pending = [];
-  const state = scope.run(() => useComparison(() => anchor.value, () => active.value, {
-    studyPage: (filter, limit) => new Promise(resolve => pending.push({ filter, limit, resolve })),
-  }));
-  try {
-    assert.deepEqual(pending[0].filter, { personal: true, accountId: row.selfId, matchId: row.matchId });
-    assert.equal(pending[0].limit, 1);
-    active.value = { ...active.value, matchId: 21 };
-    await nextTick();
-    pending[1].resolve({ rows: [row] }); await nextTick();
-    assert.deepEqual(state.pair.value.map(v => [v.matchId, v.selfTeam, v.outcome]),
-      [[8999557, 'bravo', 'win'], [21, 'alpha', 'loss']]);
-    pending[0].resolve({ rows: [] }); await nextTick();
-    assert.equal(state.pair.value[1].matchId, 21);
-    active.value = { ...active.value, matchId: 22 };
-    await nextTick();
-    assert.equal(state.pair.value, null);
-    anchor.value = null; await nextTick();
-    pending[2].resolve({ rows: [row] }); await nextTick();
-    assert.equal(state.pair.value, null);
-  } finally { scope.stop(); }
-});
-
-test('comparison rejects same match, mismatched accounts, absent reports and a wrong baseline', async () => {
-  const { useComparison } = compare();
-  const scope = effectScope();
-  const active = shallowRef(row);
-  const state = scope.run(() => useComparison(() => ({ matchId: row.matchId, accountId: row.selfId }), () => active.value,
-    { studyPage: async () => ({ rows: [{ ...row, matchId: 99 }] }) }));
-  try {
-    for (const item of [row, { selfId: 99 }, { selfTeam: 'spectators' }, { report: { state: 'none' } }, {}]) {
-      active.value = { ...row, matchId: 21, ...item };
-      await nextTick(); await nextTick();
-      assert.equal(state.pair.value, null);
-      assert.ok(state.message.value);
-    }
-  } finally { scope.stop(); }
-});
-
-test('returning to a comparison restores the pin; a new account starts without it', () => {
-  globalThis.location = { search: '?tab=history' };
-  const nav = loadTs('../src/main/navigation.ts');
-  nav.openStudyHistory({ accountId: 707123 }, row.matchId);
-  nav.historyComparison.value = { matchId: row.matchId, accountId: 707123 };
-  nav.selectMatch(21);
-  nav.openReplay({ id: 21 });
-  nav.goBack();
-  assert.equal(nav.selectedMatch.value, 21);
-  assert.equal(nav.historyComparison.value.matchId, row.matchId);
-  nav.openStudyHistory({ accountId: 9901 });
-  assert.equal(nav.historyComparison.value, null);
-  nav.goBack();
-  assert.equal(nav.historyComparison.value.accountId, 707123);
-});
-
 test('filter options follow a late initial page and never display results from a previous account', async () => {
   const { useStudyFacets } = loadTs('../src/main/study/facets.ts');
   const scope = effectScope();
@@ -225,6 +164,7 @@ test('the anonymous poster uses two radars and integer ELO for both scopes', () 
   const summary = demo.career({ accountId: 202 });
   summary.ratings = [{ matchId: 8999557, before: 2100.2, after: 2110.9, at: 123 }];
   const career = careerCard(summary);
+  assert.equal(career.delta, 11, "the trend annotates the displayed endpoints, including when recorded matches have gaps");
   const match = reportCard({ ...row, ratingAfter: 2110.9, ratingBefore: 2100.2, ratingDelta: 10.7 });
   const sparse = reportCard({ ...row, ratingAfter: null, ratingBefore: 2100.2 });
   for (const card of [career, match, sparse]) {

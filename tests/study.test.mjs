@@ -265,7 +265,10 @@ test('preview pages preserve full totals, own remote rows, local-only metadata a
 });
 
 test('rating labels preserve true zero and missing values, format signed deltas without floating-point tails', () => {
-  const { ratingLabel } = loadTs('../src/main/study/labels.ts');
+  const { ratingLabel, eloLabel } = loadTs('../src/main/study/labels.ts');
+  assert.equal(eloLabel(2008.7), '2,009');
+  assert.equal(eloLabel(-3.126, true), '-3');
+  assert.equal(eloLabel(null), '–');
   assert.equal(ratingLabel(null, true), '–');
   assert.equal(ratingLabel(0, true), '0');
   assert.equal(ratingLabel(-0.001, true), '0');
