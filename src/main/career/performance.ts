@@ -29,6 +29,10 @@ export function valueRatio({ destructionScore, lossScore }: Pick<PerformanceStat
   return destructionScore != null && lossScore != null && lossScore > 0 ? destructionScore / lossScore : null;
 }
 
+export function careerValueRatio(p: CareerSummary["performance"]) {
+  return valueRatio({ destructionScore: p.pairedDestructionScore, lossScore: p.pairedLossScore });
+}
+
 // 快照仅按实际读数绘制。第一场另保留起点，后续优先赛后，缺失时标明赛前。
 export function eloSeries(ratings: MatchRating[]) {
   const points: { matchId: number; at: number; phase: "before" | "after"; value: number }[] = [];

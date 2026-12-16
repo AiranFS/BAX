@@ -150,6 +150,7 @@ const when = computed(() => new Intl.DateTimeFormat(locale.value, {
                   {{ tr("胜率只计已判胜负的场次。ELO 净变化只计有记录的逐局增减，峰值取已知赛前和赛后分数。") }}
                   {{ tr("缺少记录时显示 –。时间未知的比赛仅计入全部时间，连胜负和每日统计只看日期已知的比赛。") }}</p>
                 <p>{{ tr("场均数据与所选对局中其他玩家的场均值比较，每人计一次。损失数和损失分越低越好，同分不计入超过人数。雷达悬停提示以本机归档为参照。") }}</p>
+                <p>{{ tr("价值比只计同时有摧毁分和损失分的比赛，用累计摧毁分除以累计损失分。") }}</p>
                 <p>{{ tr("评级取账号当前值。击毁和生存仅计时长至少 15 分钟的比赛，效率按每分钟出兵分计算。") }}
                   {{ tr("单位偏好取各兵种出兵价值占比的场均值。") }}</p>
                 <div class="row">
@@ -160,6 +161,7 @@ const when = computed(() => new Intl.DateTimeFormat(locale.value, {
                 <div class="row">
                   <strong>{{ tr("有效场次") }}</strong>
                   <span>{{ tr("场均表现") }} {{ analysis.totals.performanceSamples }}</span>
+                  <span>{{ tr("价值比") }} {{ analysis.performance.valueRatioSamples }}</span>
                   <span>{{ tr("击毁") }} {{ analysis.radar.destructionGames }}</span>
                   <span>{{ tr("生存") }} {{ analysis.radar.lossGames }}</span>
                   <span>{{ tr("效率") }} {{ analysis.radar.efficiencyGames }}</span>

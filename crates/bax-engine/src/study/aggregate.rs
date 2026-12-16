@@ -46,6 +46,11 @@ impl CareerPerformance {
             self.loss_score += v;
             self.loss_score_samples += 1;
         }
+        if let (Some(destruction), Some(loss)) = (p.destruction_score, p.loss_score) {
+            self.paired_destruction_score += destruction;
+            self.paired_loss_score += loss;
+            self.value_ratio_samples += 1;
+        }
         if let Some(v) = p.spawned_score {
             self.spawned_score += v;
             self.spawned_score_samples += 1;
@@ -83,7 +88,10 @@ impl CareerPerformance {
             destruction_score: rank(&destruction),
             loss_score: rank(&|p, n| loss(p, n).map(|v| -v)),
             spawned_score: rank(&|p, _| mean(p.spawned_score, p.spawned_score_samples)),
-            value_ratio: rank(&|p, n| Some(destruction(p, n)? / loss(p, n).filter(|v| *v > 0.)?)),
+            value_ratio: rank(&|p, _| {
+                (p.paired_loss_score > 0)
+                    .then(|| p.paired_destruction_score as f64 / p.paired_loss_score as f64)
+            }),
         }
     }
 }

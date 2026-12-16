@@ -217,6 +217,10 @@ pub struct CareerPerformance {
     pub loss_score_samples: u32,
     pub spawned_score: i64,
     pub spawned_score_samples: u32,
+    // 仅累计同场同时有摧毁分和损失分的记录；独立场均仍各用自己的样本。
+    pub paired_destruction_score: i64,
+    pub paired_loss_score: i64,
+    pub value_ratio_samples: u32,
 }
 
 #[derive(Debug, Default, Clone, Serialize)]

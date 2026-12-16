@@ -3,7 +3,7 @@ import { publicMap } from "./export";
 import type { StudyRow } from "../../shared/bindings/StudyRow";
 import type { CareerSummary } from "../../shared/bindings/CareerSummary";
 import { mmss, teamNames } from "../../shared/format";
-import { eloSeries, performanceStats, valueRatio } from "../career/performance";
+import { careerValueRatio, eloSeries, performanceStats, valueRatio } from "../career/performance";
 import { careerFilter, careerStats } from "../career/model";
 import { dayBoundary, localDay } from "./filters";
 import { metricLabel, ratingLabel, studyLabels, winRateLabel } from "./labels";
@@ -76,7 +76,7 @@ export function careerCard(s: CareerSummary): ShareCard | null {
   const record = tr("{0} 胜 {1} 负 {2} 平", t.wins, t.losses, t.draws);
   return {
     match: false, winRate: t.winRate, scope: period + "  /  " + tr("{0} 场", t.total), record,
-    ratio: ratingLabel(valueRatio(avg)),
+    ratio: ratingLabel(careerValueRatio(p)),
     before, after, delta, trend,
     heading: tr("排位战绩"), period,
     title: tr("{0} 场", t.total),

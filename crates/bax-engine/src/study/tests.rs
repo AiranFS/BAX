@@ -940,7 +940,7 @@ fn career_radar_includes_remote_performance_without_deployment() -> bax_store::R
         *unit_catalog::kinds(None)
             .iter()
             .find(|(_, k)| UnitClass::of(k.category, k.role) == class)
-            .unwrap()
+            .expect("catalog contains a unit for the requested class")
             .0
     };
     for (id, seconds, units) in [
@@ -1069,5 +1069,61 @@ fn study_percentiles_compare_filtered_player_means() -> bax_store::Result<()> {
     assert_eq!(p.objectives.beaten, 0);
     f.match_id = Some(MatchId(1));
     assert_eq!(index.summary(&f, never).percentiles.kills.beaten, 2);
+    Ok(())
+}
+
+#[test]
+fn study_value_ratio_requires_paired_scores_for_self_and_peers() -> bax_store::Result<()> {
+    let mut db = Store::open_in_memory()?;
+    db.set_setting("self.playerId", &PlayerId(31))?;
+    for id in 1..=4 {
+        local(&mut db, id, Some(31), Team::Alpha)?;
+        let mine = match id {
+            1 => serde_json::json!({"Destruction": 8, "Losses": 3, "DestructionScore": 4000}),
+            2 => serde_json::json!({"Destruction": 2, "Losses": 3, "LossesScore": 1000}),
+            3 => serde_json::json!({"DestructionScore": 300, "LossesScore": 200}),
+            _ => serde_json::json!({"DestructionScore": 100, "LossesScore": 0}),
+        };
+        let data = serde_json::json!({"matchInfo":{"Data":{
+            "31": mine,
+            "42":{"DestructionScore":250,"LossesScore":100},
+            "53":{"TeamId":1,"Destruction":1,"Losses":1,
+                "DestructionScore":if id == 1 {Some(100)} else {None},
+                "LossesScore":if id == 2 {Some(200)} else {None}}
+        }}});
+        db.save_report(
+            MatchId(id),
+            &data.to_string(),
+            ReportMeta {
+                start_time: Some(t(id as i64)),
+                ..Default::default()
+            },
+            t(999),
+        )?;
+    }
+    let mut f = StudyFilter {
+        personal: true,
+        to: Some(t(3)),
+        ..Default::default()
+    };
+    let index = StudyCache::default().load(&db, &f)?;
+    let sparse = index.summary(&f, never);
+    assert_eq!(sparse.percentiles.value_ratio.players, 0);
+    assert_eq!(sparse.performance.value_ratio_samples, 0);
+    assert_eq!(sparse.performance.destruction_score, 4000);
+    assert_eq!(sparse.performance.loss_score, 1000);
+    f.to = None;
+    let full = index.summary(&f, never);
+    let p = full.performance;
+    assert_eq!(
+        (
+            p.paired_destruction_score,
+            p.paired_loss_score,
+            p.value_ratio_samples
+        ),
+        (400, 200, 2)
+    );
+    let rank = full.percentiles.value_ratio;
+    assert_eq!((rank.beaten, rank.players), (0, 1));
     Ok(())
 }

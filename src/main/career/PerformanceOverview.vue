@@ -9,7 +9,7 @@ import { includesStrength, ratingMode } from "../../shared/player-display";
 import { usePlayerValues } from "../../shared/usePlayerValues";
 import { ratio } from "../../shared/format";
 import { metricLabel, eloLabel, studyLabels, winRateLabel } from "../study/labels";
-import { valueRatio, performanceStats, peerPercent } from "./performance";
+import { careerValueRatio, performanceStats, peerPercent } from "./performance";
 import PerformanceRadar from "./PerformanceRadar.vue";
 
 const props = defineProps<{
@@ -56,7 +56,7 @@ const metrics = computed(() => {
     item("destructionScore", tr("摧毁分"), metricLabel(s.destructionScore)),
     item("lossScore", tr("损失分"), metricLabel(s.lossScore)),
     item("spawnedScore", tr("出兵分"), metricLabel(s.spawnedScore)),
-    item("valueRatio", tr("价值比"), ratio(valueRatio(s))),
+    item("valueRatio", tr("价值比"), ratio(careerValueRatio(props.analysis.performance))),
     item("kills", tr("摧毁"), metricLabel(s.kills, 1)),
     item("losses", tr("损失"), metricLabel(s.losses, 1)),
     item("objectives", tr("占点"), metricLabel(s.objectives, 1)),

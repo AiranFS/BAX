@@ -201,3 +201,18 @@ test('the poster bar is the exact period win rate, absent on single matches and 
   assert.deepEqual(bar(careerCard({ ...summary, totals: {...summary.totals, winRate: null} })), []);
   assert.deepEqual(bar(careerCard({ ...summary, totals: {...summary.totals, winRate: 0} })), [1104]);
 });
+
+test('career poster uses only paired scores, even when the independent means look valid', () => {
+  const { careerCard } = share();
+  const summary = demo.career({ accountId: 202 });
+  Object.assign(summary.performance, {
+    destructionScore: 4000, destructionScoreSamples: 1, lossScore: 1000, lossScoreSamples: 1,
+    pairedDestructionScore: 0, pairedLossScore: 0, valueRatioSamples: 0,
+  });
+  assert.equal(careerCard(summary).ratio, '–');
+  Object.assign(summary.performance, {
+    destructionScore: 4400, destructionScoreSamples: 3, lossScore: 1200, lossScoreSamples: 3,
+    pairedDestructionScore: 400, pairedLossScore: 200, valueRatioSamples: 2,
+  });
+  assert.equal(careerCard(summary).ratio, '2');
+});

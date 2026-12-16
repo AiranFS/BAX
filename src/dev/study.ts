@@ -41,6 +41,17 @@ function demoPerformance(player: PlayerReport): FightPerformance {
   };
 }
 
+function pairedScores(games: FightPerformance[]) {
+  let pairedDestructionScore = 0, pairedLossScore = 0, valueRatioSamples = 0;
+  for (const g of games) {
+    if (g.destructionScore == null || g.lossScore == null) continue;
+    pairedDestructionScore += g.destructionScore;
+    pairedLossScore += g.lossScore;
+    valueRatioSamples++;
+  }
+  return { pairedDestructionScore, pairedLossScore, valueRatioSamples };
+}
+
 function demoPercentiles(rows: StudyRow[]): CareerSummary["percentiles"] {
   const mine: FightPerformance[] = [];
   const peers = new Map<number, FightPerformance[]>();
@@ -59,8 +70,11 @@ function demoPercentiles(rows: StudyRow[]): CareerSummary["percentiles"] {
     return values.reduce((a, b) => a + b, 0) / values.length;
   }
   function rank(key: keyof FightPerformance | "valueRatio") {
-    const metric = (games: FightPerformance[]) => key === "valueRatio"
-      ? mean(games, "destructionScore") / mean(games, "lossScore") : mean(games, key);
+    const metric = (games: FightPerformance[]) => {
+      if (key !== "valueRatio") return mean(games, key);
+      const p = pairedScores(games);
+      return p.pairedDestructionScore / p.pairedLossScore;
+    };
     const value = metric(mine);
     let players = 0, beaten = 0;
     if (Number.isFinite(value)) {
@@ -181,6 +195,7 @@ export function createStudyDemo(params: URLSearchParams, hasReplay: (id: number)
     const performance: CareerSummary["performance"] = {
       kills: 0, losses: 0, objectives: 0, suppliedAllies: 0, destructionScore: 0, lossScore: 0, spawnedScore: 0,
       destructionScoreSamples: 0, lossScoreSamples: 0, spawnedScoreSamples: 0,
+      ...pairedScores(rows.flatMap(r => r.performance ? [r.performance] : [])),
     };
     for (const { performance: p } of rows) {
       if (!p) continue;

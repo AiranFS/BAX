@@ -219,6 +219,7 @@
   "离场": "Early exits",
   "损毁比": "Kill/loss ratio",
   "价值比": "Value ratio",
+  "价值比只计同时有摧毁分和损失分的比赛，用累计摧毁分除以累计损失分。": "Value ratio divides total destruction points by total loss points, using only matches with both scores.",
   "场均时长": "Avg. duration",
   "损毁比与价值比均为排位累计击毁 ÷ 损失，分别按数量和价值计算。": "Ranked totals for kills divided by losses, by unit count and by point value respectively.",
   "等待进入对局": "Waiting for a match",
