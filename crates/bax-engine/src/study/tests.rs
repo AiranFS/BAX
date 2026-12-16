@@ -1041,3 +1041,33 @@ fn study_queue_tracks_search_lobby_and_respects_journal() -> bax_store::Result<(
     assert_eq!(index.summary(&solo, never).queues[0].totals.total, 2);
     Ok(())
 }
+
+#[test]
+fn study_percentiles_compare_filtered_player_means() -> bax_store::Result<()> {
+    let mut db = Store::open_in_memory()?;
+    db.set_setting("self.playerId", &PlayerId(31))?;
+    for id in 1..=2 {
+        local(&mut db, id, Some(31), Team::Bravo)?;
+        let data = serde_json::json!({"matchInfo":{"Data":{
+            "31":{"TeamId":1,"Destruction":4,"Losses":2,"DestructionScore":600,"LossesScore":300},
+            "42":{"TeamId":1,"Destruction":if id == 1 { 2 } else { 6 },"Losses":3,"DestructionScore":400,"LossesScore":500},
+            "53":{"TeamId":0,"Destruction":1,"Losses":1,"DestructionScore":200},
+            "54":{"TeamId":100}
+        }}});
+        db.save_report(MatchId(id), &data.to_string(), Default::default(), t(999))?;
+    }
+    let mut f = StudyFilter {
+        personal: true,
+        ..Default::default()
+    };
+    let index = StudyCache::default().load(&db, &f)?;
+    let p = index.summary(&f, never).percentiles;
+    assert_eq!((p.kills.beaten, p.kills.players), (1, 2));
+    assert_eq!((p.losses.beaten, p.losses.players), (1, 2));
+    assert_eq!((p.loss_score.beaten, p.loss_score.players), (1, 1));
+    assert_eq!((p.value_ratio.beaten, p.value_ratio.players), (1, 1));
+    assert_eq!(p.objectives.beaten, 0);
+    f.match_id = Some(MatchId(1));
+    assert_eq!(index.summary(&f, never).percentiles.kills.beaten, 2);
+    Ok(())
+}

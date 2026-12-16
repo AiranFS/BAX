@@ -1,4 +1,6 @@
 // 开发页专用：仅用 fixture 中的虚构比赛模拟 IPC。刷新页面即恢复，绝不写入本机库。
+import type { FightPerformance } from "../shared/bindings/FightPerformance";
+import type { PlayerReport } from "../shared/bindings/PlayerReport";
 import type { CareerSummary } from "../shared/bindings/CareerSummary";
 import type { StudyFilter } from "../shared/bindings/StudyFilter";
 import type { StudyPage } from "../shared/bindings/StudyPage";
@@ -27,6 +29,53 @@ export function demoTotals(rows: StudyRow[]): StudyTotals {
     performanceSamples: count(r => !!r.performance), identifiedSpecs: count(r => !!r.specs.length),
     identifiedFaction: count(r => !!r.faction), knownVersion: count(r => !!r.version),
     knownQueue: count(r => queueOf(r) !== "unknown"),
+  };
+}
+
+function demoPerformance(player: PlayerReport): FightPerformance {
+  return {
+    kills: player.destruction ?? 0, losses: player.losses ?? 0,
+    destructionScore: player.destructionScore, lossScore: player.lossesScore,
+    objectives: player.objectives ?? 0, suppliedAllies: player.supplyByAllies ?? 0,
+    spawnedScore: player.spawnedScore,
+  };
+}
+
+function demoPercentiles(rows: StudyRow[]): CareerSummary["percentiles"] {
+  const mine: FightPerformance[] = [];
+  const peers = new Map<number, FightPerformance[]>();
+  for (const row of rows) {
+    if (!row.performance) continue;
+    mine.push(row.performance);
+    for (const p of fixtureReport(row.matchId)?.analysis?.players ?? []) {
+      if (p.id === row.selfId || p.team === "spectators") continue;
+      const games = peers.get(p.id) ?? [];
+      games.push(demoPerformance(p));
+      peers.set(p.id, games);
+    }
+  }
+  function mean(games: FightPerformance[], key: keyof FightPerformance) {
+    const values = games.map(g => g[key]).filter(v => v != null);
+    return values.reduce((a, b) => a + b, 0) / values.length;
+  }
+  function rank(key: keyof FightPerformance | "valueRatio") {
+    const metric = (games: FightPerformance[]) => key === "valueRatio"
+      ? mean(games, "destructionScore") / mean(games, "lossScore") : mean(games, key);
+    const value = metric(mine);
+    let players = 0, beaten = 0;
+    if (Number.isFinite(value)) {
+      for (const games of peers.values()) {
+        const other = metric(games);
+        if (!Number.isFinite(other)) continue;
+        players++;
+        if (key === "losses" || key === "lossScore" ? value < other : value > other) beaten++;
+      }
+    }
+    return { players, beaten };
+  }
+  return {
+    kills: rank("kills"), losses: rank("losses"), objectives: rank("objectives"), suppliedAllies: rank("suppliedAllies"),
+    destructionScore: rank("destructionScore"), lossScore: rank("lossScore"), spawnedScore: rank("spawnedScore"), valueRatio: rank("valueRatio"),
   };
 }
 
@@ -68,12 +117,7 @@ export function createStudyDemo(params: URLSearchParams, hasReplay: (id: number)
         version: hasLocalLog ? fixtureSnapshot.gameVersion : null,
         specs: ranked ? [5, 6] : [], faction: ranked ? "us" : null,
         ratingBefore, ratingAfter, ratingDelta: ratingBefore != null && ratingAfter != null ? ratingAfter - ratingBefore : null,
-        performance: ranked ? {
-          kills: player.destruction ?? 0, losses: player.losses ?? 0,
-          destructionScore: player.destructionScore, lossScore: player.lossesScore,
-          objectives: player.objectives ?? 0, suppliedAllies: player.supplyByAllies ?? 0,
-          spawnedScore: player.spawnedScore,
-        } : null,
+        performance: ranked ? demoPerformance(player) : null,
         detectedQueue: ranked && hasLocalLog && match.matchId === fixtureMatches[7].matchId ? "party" : "unknown",
         journal: read(match.matchId),
       };
@@ -153,7 +197,7 @@ export function createStudyDemo(params: URLSearchParams, hasReplay: (id: number)
       return { mode: r.mode, team: r.selfTeam, performance: r.performance, composition, durationSecs: match?.durationSecs ?? null };
     }));
     return {
-      filter, facets, totals, coverage, streaks, performance, radar,
+      filter, facets, totals, coverage, streaks, performance, radar, percentiles: demoPercentiles(rows),
       daily: groups(dates, (r, day) => r.at != null && localDay(r.at) === day),
       maps: groups(facets.maps, (r, map) => r.map === map),
       factions: groups(facets.factions, (r, faction) => r.faction === faction),

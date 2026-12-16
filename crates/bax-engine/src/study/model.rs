@@ -166,6 +166,7 @@ pub struct CareerSummary {
     pub teammates: Vec<CareerTeammate>,
     pub ratings: Vec<bax_store::MatchRating>,
     pub performance: CareerPerformance,
+    pub percentiles: CareerPercentiles,
     pub streaks: CareerStreaks,
     pub radar: CareerRadar,
 }
@@ -225,4 +226,26 @@ pub struct CareerStreaks {
     pub longest_win: u32,
     pub longest_loss: u32,
     pub current: i32,
+}
+
+#[derive(Debug, Default, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct CareerPercentile {
+    pub beaten: u32,
+    pub players: u32,
+}
+
+#[derive(Debug, Default, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct CareerPercentiles {
+    pub kills: CareerPercentile,
+    pub losses: CareerPercentile,
+    pub objectives: CareerPercentile,
+    pub supplied_allies: CareerPercentile,
+    pub destruction_score: CareerPercentile,
+    pub loss_score: CareerPercentile,
+    pub spawned_score: CareerPercentile,
+    pub value_ratio: CareerPercentile,
 }

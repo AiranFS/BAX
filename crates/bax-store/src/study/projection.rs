@@ -58,6 +58,7 @@ pub struct StudyMember {
     pub team: Option<Team>,
     pub name: Option<String>,
     pub aliases: Vec<String>,
+    pub performance: Option<FightPerformance>,
 }
 
 fn player_id(id: i64) -> PlayerId {
@@ -87,6 +88,26 @@ pub fn merged_team(log: Option<Team>, report: Option<Team>) -> Option<Team> {
     }
 }
 
+// select-games 与 select-members 的七列表现数据顺序一致。
+fn read_performance(
+    row: &Row<'_>,
+    base: usize,
+    team: Option<Team>,
+) -> Result<Option<FightPerformance>> {
+    Ok(match row.get(base)? {
+        Some(kills) if team.is_some_and(Team::is_playing) => Some(FightPerformance {
+            kills,
+            losses: row.get(base + 1)?,
+            objectives: row.get(base + 2)?,
+            supplied_allies: row.get(base + 3)?,
+            destruction_score: row.get(base + 4)?,
+            loss_score: row.get(base + 5)?,
+            spawned_score: row.get(base + 6)?,
+        }),
+        _ => None,
+    })
+}
+
 fn game(row: &Row<'_>) -> Result<StudyGame> {
     // 分次写入可能只更新名单或摘要之一，两份日志证据都要参与观战判断。
     let self_team = merged_team(logged_team(row, 31)?, side(row, 10, 11)?);
@@ -110,18 +131,7 @@ fn game(row: &Row<'_>) -> Result<StudyGame> {
     } else {
         ReportState::None
     };
-    let performance = match row.get(23)? {
-        Some(kills) if self_team.is_some_and(Team::is_playing) => Some(FightPerformance {
-            kills,
-            losses: row.get(24)?,
-            objectives: row.get(25)?,
-            supplied_allies: row.get(26)?,
-            destruction_score: row.get(27)?,
-            loss_score: row.get(28)?,
-            spawned_score: row.get(29)?,
-        }),
-        _ => None,
-    };
+    let performance = read_performance(row, 23, self_team)?;
     Ok(StudyGame {
         id: MatchId(id_from_db(row.get(0)?)),
         at: row.get::<_, Option<i64>>(1)?.map(Timestamp::from_millis),
@@ -285,13 +295,15 @@ impl Store {
                 let name = names.next();
                 let aliases = names.filter(|n| Some(n) != name.as_ref()).collect();
                 let id = player_id(member.get(0)?);
+                let team = if Some(id) == game.self_id {
+                    game.self_team
+                } else {
+                    side(member, 1, 2)?
+                };
                 game.members.push(StudyMember {
                     id,
-                    team: if Some(id) == game.self_id {
-                        game.self_team
-                    } else {
-                        side(member, 1, 2)?
-                    },
+                    team,
+                    performance: read_performance(member, 6, team)?,
                     name,
                     aliases,
                 });

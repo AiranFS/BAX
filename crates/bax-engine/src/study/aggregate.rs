@@ -53,6 +53,41 @@ impl CareerPerformance {
     }
 }
 
+impl CareerPerformance {
+    fn percentiles(
+        &self,
+        games: u32,
+        peers: &HashMap<PlayerId, (CareerPerformance, u32)>,
+    ) -> CareerPercentiles {
+        let mean = |sum: i64, n: u32| (n > 0).then(|| sum as f64 / f64::from(n));
+        let destruction = |p: &Self, _: u32| mean(p.destruction_score, p.destruction_score_samples);
+        let loss = |p: &Self, _: u32| mean(p.loss_score, p.loss_score_samples);
+        // 一人一票，平手只计入分母；两种损失取负后同样按越大越好比较。
+        let rank = |metric: &dyn Fn(&Self, u32) -> Option<f64>| {
+            let mut rank = CareerPercentile::default();
+            if let Some(mine) = metric(self, games) {
+                for (p, n) in peers.values() {
+                    if let Some(other) = metric(p, *n) {
+                        rank.players += 1;
+                        rank.beaten += u32::from(mine > other);
+                    }
+                }
+            }
+            rank
+        };
+        CareerPercentiles {
+            kills: rank(&|p, n| mean(p.kills, n)),
+            losses: rank(&|p, n| mean(p.losses, n).map(|v| -v)),
+            objectives: rank(&|p, n| mean(p.objectives, n)),
+            supplied_allies: rank(&|p, n| mean(p.supplied_allies, n)),
+            destruction_score: rank(&destruction),
+            loss_score: rank(&|p, n| loss(p, n).map(|v| -v)),
+            spawned_score: rank(&|p, _| mean(p.spawned_score, p.spawned_score_samples)),
+            value_ratio: rank(&|p, n| Some(destruction(p, n)? / loss(p, n).filter(|v| *v > 0.)?)),
+        }
+    }
+}
+
 impl From<PlayerTotals> for CareerRadar {
     fn from(totals: PlayerTotals) -> Self {
         let combat = totals.combat_means();
@@ -106,6 +141,7 @@ impl StudyIndex {
         let mut specs = BTreeMap::<_, StudyTotals>::new();
         let mut factions = BTreeMap::<_, StudyTotals>::new();
         let mut queues = BTreeMap::<_, StudyTotals>::new();
+        let mut peers = HashMap::<_, (CareerPerformance, u32)>::new();
         let mut teammates = HashMap::new();
         let mut outcomes = Vec::new();
         self.visit(f, probe, Some(&mut result.coverage), |game| {
@@ -152,6 +188,14 @@ impl StudyIndex {
                 radar.preference.add_game(game.class_values.iter().copied());
             }
             for member in &game.members {
+                if r.performance.is_some()
+                    && Some(member.id) != r.self_id
+                    && let Some(p) = &member.performance
+                {
+                    let (totals, games) = peers.entry(member.id).or_default();
+                    totals.add(p);
+                    *games += 1;
+                }
                 if game.relation(member) != Relation::Teammate {
                     continue;
                 }
@@ -171,6 +215,9 @@ impl StudyIndex {
         for outcome in outcomes.into_iter().rev() {
             result.streaks.record(outcome);
         }
+        result.percentiles = result
+            .performance
+            .percentiles(result.totals.performance_samples, &peers);
         result.radar = radar.into();
         result.ratings.reverse();
         result.daily = groups(daily);
