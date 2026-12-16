@@ -592,6 +592,7 @@ function pendingText(row: StudyRow | null | undefined): string {
   .teams { grid-template-columns: 1fr !important; }
 }
 
+.head.with-actions { container: report-actions / inline-size; gap: .3em .45em; }
 .head.with-actions :deep(.trigger) { margin-inline-start: 0; }
 .head h2 {
   overflow-wrap: anywhere;

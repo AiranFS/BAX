@@ -12,6 +12,15 @@ export function ratingLabel(value: number | null | undefined, delta = false) {
   return (delta ? changes : values).value.format(value);
 }
 
+/** 保持常用整数宽度，仅全胜/全负才能显示 100%/0%。 */
+export function winRateLabel(rate: number | null) {
+  if (rate == null) return "–";
+  const rounded = Math.round(rate * 100);
+  if (rounded === 0 && rate > 0) return "<1%";
+  if (rounded === 100 && rate < 1) return ">99%";
+  return rounded + "%";
+}
+
 export function specLabel(ids: number[]) {
   const names: Record<number, (string | number)[]> = specializations;
   return ids.map(id => specializationName(String(names[id]?.[1] ?? tr("专精 #{0}", id)))).join(" + ");

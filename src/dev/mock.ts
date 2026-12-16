@@ -739,6 +739,7 @@ export function installMock(options: { locked?: boolean; collapsed?: boolean; pl
           fetchedAt: at ?? null, profile: at == null ? null : detail.profile };
       }
       case "career_summary": return study.career((args as { filter: Partial<StudyFilter> }).filter);
+      case "study_export": return study.page((args as { filter: Partial<StudyFilter> }).filter, Number.MAX_SAFE_INTEGER).rows;
       case "study_page": {
         const { filter, limit, offset } = args as { filter: Partial<StudyFilter>; limit: number; offset: number };
         return study.page(filter, limit, offset);

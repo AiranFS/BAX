@@ -247,7 +247,7 @@ export function fixtureHits(query: string): PlayerHit[] {
 // ------------------------------------------------------------ 比赛记录与战后分析
 
 // 最后一个是虚构的长地图名，用来检查比赛记录列表的省略
-const maps = ["Airport", "Central Village", "Suwalki", "Baltiisk", "Coast", "Northern Industrial Harbor District"];
+const maps = ["Riga Airport", "Central Village", "Suwalki Gap", "Baltiisk Peninsula", "Black Coast", "Northern Industrial Harbor District"];
 
 export const fixtureMatches: HistoryRow[] = Array.from({ length: 13 }, (_, i) => {
   const matchId = 9000001 - i * 37;

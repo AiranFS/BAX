@@ -7,6 +7,7 @@ import { mapLabel } from "../shared/format";
 import MatchTag from "../shared/MatchTag.vue";
 import { useNow } from "../shared/useNow";
 import { careerPageSize, careerView as view, currentTab, openPlayer, openStudyHistory, openTab } from "./navigation";
+import StudyExport from "./study/StudyExport.vue";
 import { localDay } from "./study/filters";
 import { journalChanged } from "./study/journal";
 import { ratingLabel } from "./study/labels";
@@ -99,6 +100,10 @@ const when = computed(() => new Intl.DateTimeFormat(locale.value, {
           <option v-for="a in accounts" :key="a.id" :value="a.id">ID {{ a.id }}{{ a.name ? " · " + a.name : "" }}</option>
         </select>
         <button v-if="view.accountId != null" class="profile" type="button" @click="openPlayer(view.accountId)">{{ tr("我的档案") }}</button>
+        <template v-if="summary?.filter.accountId != null && totals?.total">
+          <StudyExport :scope="{ filter: summary.filter, total: totals.total }" :disabled="loading || !!failure" />
+          <StudyExport :career="summary" :disabled="loading || !!failure" />
+        </template>
       </div>
       <div class="periods" role="group" :aria-label="tr('统计周期')">
         <button v-for="days in periods" :key="days" type="button" :aria-pressed="view.days === days"

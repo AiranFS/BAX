@@ -262,7 +262,7 @@ function historyNavigation(query = '', selectedMatch = ref(null)) {
   const directMatch = ref(false);
   return {
     selectedMatch, selectMatch(id, direct) { selectedMatch.value = id; directMatch.value = direct; },
-    historyFilter: shallowRef({ query }), historyPlayer: ref(null), historyQuery: ref(query),
+    historyComparison: shallowRef(null), historyFilter: shallowRef({ query }), historyPlayer: ref(null), historyQuery: ref(query),
     historyLimit: ref(100), historyPageSize: 100, historyScroll: ref(0), directMatch,
   };
 }
@@ -313,6 +313,72 @@ test('history changes invalidate delayed lookup and paging, even when a previous
     assert.equal(state.rows.length, 1);
     assert.equal(state.page.totals.total, 321);
     assert.equal(state.exhausted, false);
+  } finally { app.unmount(); }
+});
+
+test('unchanged background refreshes preserve the export dialog and in-flight save; new scopes invalidate it', async () => {
+  const scope = shallowRef({ filter: { personal: true, accountId: 777, mode: 'ranked' }, total: 1 });
+  const disabled = ref(false);
+  const pending = [], saved = [];
+  const exporter = component('study/StudyExport', { commands: {
+    studyExport: () => new Promise(resolve => pending.push(resolve)),
+  } }, {
+    '../../i18n': loadTs('../src/i18n/index.ts'), '../../i18n/vue': i18n, './export': loadTs('../src/main/study/export.ts'),
+    './save': { saveLocal: async (kind, text) => { saved.push({ kind, text }); return 'saved'; } },
+  });
+  const app = renderer.createApp({ render: () => h(exporter, { scope: scope.value, disabled: disabled.value }) });
+  app.mount({});
+  const row = loadTs('../src/dev/study.ts').createStudyDemo(new URLSearchParams(), () => false)
+    .page({ matchId: 8999557 }).rows[0];
+  try {
+    const state = app._instance.subTree.component.setupState;
+    state.dialog = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
+    await state.show();
+    const first = state.save();
+    disabled.value = true; await flush();
+    scope.value = structuredClone(scope.value);
+    disabled.value = false; await flush();
+    assert.equal(state.dialog.open, true);
+    pending.shift()([{ ...row, selfId: 777 }]); await first;
+    assert.equal(state.result, 'saved');
+    assert.equal(saved.length, 1);
+    const stale = state.save();
+    scope.value = { ...scope.value, filter: { ...scope.value.filter, accountId: 888 } }; await flush();
+    assert.equal(state.dialog.open, false);
+    pending.shift()([{ ...row, selfId: 777 }]); await stale;
+    assert.equal(saved.length, 1);
+    await state.show();
+    scope.value = { ...scope.value, filter: { ...scope.value.filter, map: 'Lake' } }; await flush();
+    assert.equal(state.dialog.open, false);
+  } finally { app.unmount(); }
+});
+
+test('default account changes clear export scope, comparison and old perspective before replacement rows arrive', async () => {
+  const nav = historyNavigation();
+  nav.historyFilter.value = { personal: true };
+  const snapshot = shallowRef({ ...snapshotData(), selfId: 17 });
+  let finish;
+  const history = component('HistoryPanel', { useSnapshot: () => snapshot, commands: {
+    studyPage: async () => {
+      const selfId = snapshot.value.selfId;
+      if (selfId === 18) await new Promise(resolve => { finish = resolve; });
+      return { ...studyPage([{ matchId: 55, selfId, report: { state: 'ready' } }]),
+        filter: { personal: true, accountId: selfId } };
+    },
+  } }, { './navigation': nav });
+  const app = renderer.createApp(history); app.mount({});
+  try {
+    await flush();
+    const state = app._instance.setupState;
+    nav.historyComparison.value = { accountId: 17, matchId: 55 };
+    assert.equal(state.reportRow.selfId, 17);
+    snapshot.value = { ...snapshot.value, selfId: 18 };
+    await flush();
+    assert.equal(state.page, null);
+    assert.equal(state.reportRow, null);
+    assert.equal(nav.historyComparison.value, null);
+    finish(); await flush();
+    assert.equal(state.reportRow.selfId, 18);
   } finally { app.unmount(); }
 });
 

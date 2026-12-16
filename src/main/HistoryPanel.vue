@@ -10,7 +10,7 @@ import MatchTag from "../shared/MatchTag.vue";
 import HistoryLogToolbar from "./HistoryLogToolbar.vue";
 import { useHistoryReplayStatus } from "./useHistoryReplayStatus";
 import {
-  clearHistoryPlayer, directMatch, historyFilter, historyLimit, historyPageSize as PAGE, historyPlayer,
+  clearHistoryPlayer, directMatch, historyComparison, historyFilter, historyLimit, historyPageSize as PAGE, historyPlayer,
   historyQuery as query, historyScroll, openStudyHistory, selectMatch, selectedMatch,
 } from "./navigation";
 import { activeFilters, lookupId } from "./study/filters";
@@ -18,6 +18,8 @@ import { journalChanged } from "./study/journal";
 import { describeFilters } from "./study/labels";
 import JournalControls from "./study/JournalControls.vue";
 import StudyFilters from "./study/StudyFilters.vue";
+import StudyExport from "./study/StudyExport.vue";
+import CompareMatches from "./study/CompareMatches.vue";
 import StudySummary from "./study/StudySummary.vue";
 
 // 战后分析带着图表库，打开这一页时才加载
@@ -122,7 +124,17 @@ onBeforeUnmount(() => { ++lookupSequence; ++sequence; window.clearTimeout(timer)
 watch(
   [() => snapshot.value?.archive.seq, () => snapshot.value?.current?.matchId, () => snapshot.value?.current?.phase,
     () => snapshot.value?.selfId, () => journalChanged.value],
-  () => void load(),
+  ([, , , account], [, , , previous]) => {
+    if (account !== previous && historyFilter.value.accountId == null) {
+      page.value = null;
+      confirmed.value = null;
+      historyComparison.value = null;
+      ++lookupSequence;
+      fetching.value = false;
+      lookupError.value = "";
+    }
+    void load();
+  },
 );
 watch(archivedReplay, () => { if (historyFilter.value.hasReplay != null) void load(); });
 
@@ -225,6 +237,7 @@ function reportTitle(row: StudyRow): string | undefined {
       <StudyFilters ref="filters" :filter="historyFilter" :facets="page?.facets" @apply="openStudyHistory" />
       <div v-if="page" class="summary">
         <StudySummary :totals="page.totals" />
+        <StudyExport v-if="page.total" :scope="page" :disabled="loading || !!failure" />
         <button v-if="rows.length" class="toggle-list" type="button" :aria-expanded="expanded" aria-controls="history-rows"
           @click="expanded = !expanded">{{ expanded ? tr("收起比赛") : tr("选择比赛") }}</button>
       </div>
@@ -282,12 +295,14 @@ function reportTitle(row: StudyRow): string | undefined {
     <ReportView v-if="reportId != null" :id="reportId" :row="reportRow" @requested="load()">
       <template #actions>
         <JournalControls :key="reportId" :id="reportId" :row="reportRow" />
+        <CompareMatches :row="reportRow" :disabled="loading || resolving || !!failure" />
       </template>
     </ReportView>
     <section v-else class="card empty">
       <div class="row"><h2>{{ tr("战报") }}</h2><HistoryLogToolbar :match-id="null" /></div>
       <p v-if="loading || resolving" class="hint" role="status">{{ tr("正在查询…") }}</p>
-      <p v-else-if="!filtered" class="hint">{{ tr("请选择一场比赛。") }}</p>
+      <button v-if="historyComparison" type="button" @click="historyComparison = null">{{ tr("清空对比") }}</button>
+      <p v-else-if="!loading && !resolving && !filtered" class="hint">{{ tr("请选择一场比赛。") }}</p>
     </section>
   </div>
 </template>

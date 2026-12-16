@@ -170,6 +170,7 @@ pub fn run() {
             commands::import_history,
             commands::study_page,
             commands::study_export,
+            crate::local_export::save_local_export,
             commands::career_summary,
             commands::match_journal,
             commands::save_match_journal,

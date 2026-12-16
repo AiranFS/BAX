@@ -2,9 +2,9 @@ import type { CareerSummary } from "../../shared/bindings/CareerSummary";
 import type { StudyFilter } from "../../shared/bindings/StudyFilter";
 import type { StudyTotals } from "../../shared/bindings/StudyTotals";
 import { tr } from "../../i18n/vue";
-import { mapLabel, percent } from "../../shared/format";
+import { mapLabel } from "../../shared/format";
 import { rangeDays } from "../study/filters";
-import { ratingLabel, specLabel, studyLabels } from "../study/labels";
+import { ratingLabel, specLabel, studyLabels, winRateLabel } from "../study/labels";
 
 export const periods = [7, 30, 90, 0] as const;
 export const groups = {
@@ -25,7 +25,7 @@ export function careerFilter(accountId: number | null, days: CareerView["days"],
 }
 
 export function careerStats(t: StudyTotals) {
-  return { decided: t.wins + t.losses, winRate: percent(t.winRate), change: ratingLabel(t.ratingDelta, true) };
+  return { decided: t.wins + t.losses, winRate: winRateLabel(t.winRate), change: ratingLabel(t.ratingDelta, true) };
 }
 
 /** 用服务端实际采用的本人和时间范围下钻；显示名仅作标签，保留原始键。 */

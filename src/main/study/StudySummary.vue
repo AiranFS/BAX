@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { tr } from "../../i18n/vue";
 import type { StudyTotals } from "../../shared/bindings/StudyTotals";
-import { percent } from "../../shared/format";
-import { ratingLabel } from "./labels";
+import { ratingLabel, winRateLabel } from "./labels";
 
 defineProps<{ totals: StudyTotals }>();
 </script>
@@ -12,7 +11,7 @@ defineProps<{ totals: StudyTotals }>();
     <summary :title="tr('查看全部筛选结果的统计')">
       <strong>{{ tr("{0} 场", totals.total) }}</strong>
       <span>{{ tr("{0} 胜 {1} 负 {2} 平", totals.wins, totals.losses, totals.draws) }}</span>
-      <span>{{ tr("胜率") }} {{ percent(totals.winRate) }}</span>
+      <span>{{ tr("胜率") }} {{ winRateLabel(totals.winRate) }}</span>
     </summary>
     <div class="breakdown">
       <span>{{ tr("已判胜负") }} {{ totals.wins + totals.losses }}</span>

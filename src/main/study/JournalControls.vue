@@ -42,6 +42,7 @@ async function save() {
     <span class="full">{{ row.hasLocalLog ? tr("本机日志") : tr("仅远端战报") }}</span>
     <span class="compact">{{ row.hasLocalLog ? tr("本地") : tr("远端") }}</span>
   </span>
+  <span class="action-break" aria-hidden="true"></span>
   <span class="journal-actions">
     <button class="star" type="button" :aria-pressed="editor.current?.favorite ?? false" :aria-label="tr('收藏比赛')"
       :title="editor.current?.favorite ? tr('取消收藏') : tr('收藏比赛')" :disabled="editor.busy || !editor.current || editor.conflict"
@@ -95,6 +96,11 @@ async function save() {
 .copy { user-select: text; padding: 3px; border-color: transparent; background: transparent; }
 .copy svg { width: 1.05em; height: 1.05em; }
 .journal-actions { margin-inline-start: auto; }
+.action-break { display: none; }
+@container report-actions (max-width: 36em) {
+  .action-break { display: block; flex-basis: 100%; }
+  .journal-actions { margin-inline-start: 0; }
+}
 .star { padding-inline: .5em; }
 .star svg { width: 1.4em; height: 1.5em; fill: none; }
 .star[aria-pressed=true], .notes[aria-expanded=true] { color: var(--bax-accent-text); }

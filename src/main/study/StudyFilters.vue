@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from "vue";
+import { computed, ref } from "vue";
+import { useStudyFacets } from "./facets";
 import { tr } from "../../i18n/vue";
 import { mapLabel } from "../../shared/format";
 import { commands, errorText } from "../../shared/engine";
@@ -12,8 +13,7 @@ const props = defineProps<{ filter: Partial<StudyFilter>; facets?: StudyFacets }
 const emit = defineEmits<{ apply: [filter: Partial<StudyFilter>] }>();
 const dialog = ref<HTMLDialogElement>();
 const draft = ref<Partial<StudyFilter>>({});
-const facets = shallowRef<StudyFacets>();
-const failure = ref("");
+const visible = ref(false);
 const account = computed({
   get: () => draft.value.accountId ?? (draft.value.personal ? "self" : "all"),
   set(value: number | string) {
@@ -22,24 +22,10 @@ const account = computed({
   },
 });
 
-// 不同账号的地图、标签等选项各自独立。仅在切换范围后预取选项，保持当前列表不变。
-watch(account, async (_, __, cleanup) => {
-  if (!dialog.value?.open) return;
-  let current = true;
-  cleanup(() => { current = false; });
-  failure.value = "";
-  const { personal, accountId } = draft.value;
-  if (props.facets && !!props.filter.personal === !!personal && props.filter.accountId == accountId) {
-    facets.value = props.facets;
-    return;
-  }
-  try {
-    const next = await commands.studyPage({ personal, accountId }, 0, 0);
-    if (current) facets.value = next.facets;
-  } catch (e) {
-    if (current) failure.value = errorText(e);
-  }
-});
+const { facets, failure, loading } = useStudyFacets(visible, account,
+  () => props.filter.accountId ?? (props.filter.personal ? "self" : "all"),
+  () => props.facets, commands);
+const accounts = computed(() => facets.value?.accounts ?? props.facets?.accounts ?? []);
 
 function options<T extends string | number | number[]>(values: T[] = [], chosen?: T | null) {
   return chosen != null && !values.some(v => String(v) === String(chosen)) ? [chosen, ...values] : values;
@@ -58,9 +44,8 @@ function recent(days: number) {
   Object.assign(draft.value, { day: null, from: null, to: null }, rangeDays(days));
 }
 function show() {
-  failure.value = "";
   draft.value = { ...emptyFilter(), ...activeFilters(props.filter) };
-  facets.value = props.facets;
+  visible.value = true;
   dialog.value?.showModal();
 }
 function apply() {
@@ -71,7 +56,7 @@ defineExpose({ show });
 </script>
 
 <template>
-  <dialog ref="dialog" :aria-label="tr('筛选比赛')">
+  <dialog ref="dialog" @close="visible = false" :aria-label="tr('筛选比赛')">
     <form @submit.prevent="apply">
       <header class="row">
         <strong>{{ tr("筛选比赛") }}</strong>
@@ -89,7 +74,8 @@ defineExpose({ show });
               <select v-model="account" name="account">
                 <option value="all">{{ tr("全部日志与本人远端战报") }}</option>
                 <option value="self">{{ tr("本人参赛（默认账号）") }}</option>
-                <option v-for="a in facets?.accounts" :key="a.id" :value="a.id">{{ a.name ? a.name + " · " : "" }}ID {{ a.id }}</option>
+                <option v-if="typeof account === 'number' && !accounts.some(a => a.id === account)" :value="account">ID {{ account }}</option>
+                <option v-for="a in accounts" :key="a.id" :value="a.id">{{ a.name ? a.name + " · " : "" }}ID {{ a.id }}</option>
               </select>
             </label>
             <label>{{ tr("开始日期") }}<input v-model="from" name="from" type="date" :max="to" /></label>
@@ -186,7 +172,8 @@ defineExpose({ show });
       </div>
       <footer class="row">
         <button type="button" @click="draft = emptyFilter()">{{ tr("重置筛选") }}</button>
-        <span v-if="failure" class="error" role="alert">{{ failure }}</span>
+        <span v-if="loading" class="hint" role="status">{{ tr("正在查询…") }}</span>
+        <span v-else-if="failure" class="error" role="alert">{{ errorText(failure) }}</span>
         <button type="button" @click="dialog?.close()">{{ tr("取消修改") }}</button>
         <button class="primary">{{ tr("应用筛选") }}</button>
       </footer>
