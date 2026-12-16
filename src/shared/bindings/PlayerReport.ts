@@ -35,4 +35,4 @@ composition: Array<ClassShare>,
 /**
  * 按单位类型，出兵价值从高到低。
  */
-units: Array<UnitRow>, };
+units: Array<UnitRow>, spawnedScore: number | null, };

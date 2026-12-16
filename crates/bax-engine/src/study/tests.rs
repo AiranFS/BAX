@@ -217,6 +217,9 @@ fn study_aggregates_before_paging_and_intersects_every_filter() -> bax_store::Re
     assert_eq!(summary.maps[0].totals.total, total);
     assert_eq!(summary.teammates[0].id, PlayerId(42));
     assert_eq!(summary.teammates[0].totals.total, total);
+    assert_eq!(summary.radar.games, 121);
+    assert_eq!(summary.radar.combat, [None, Some(0.), None, None]);
+    assert_eq!(summary.radar.preferences, [None; 8]);
     assert_eq!(summary.performance.kills, 363);
     assert_eq!(summary.performance.loss_score_samples, 0);
     assert_eq!(summary.totals.rating_delta, Some(1331.0));
@@ -925,5 +928,68 @@ fn benchmark(sizes: &[u32], edits: bool) -> bax_store::Result<()> {
             "study {n}: cold {cold:.2} ms; P95 first {first:.2}, last {last:.2}, career {stats:.2}, match_ratings {ratings:.2} ms"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn career_radar_includes_remote_performance_without_deployment() -> bax_store::Result<()> {
+    use bax_core::report::UnitClass;
+    let mut db = Store::open_in_memory()?;
+    db.set_setting("self.playerId", &PlayerId(31))?;
+    let model = |class| {
+        *unit_catalog::kinds(None)
+            .iter()
+            .find(|(_, k)| UnitClass::of(k.category, k.role) == class)
+            .unwrap()
+            .0
+    };
+    for (id, seconds, units) in [
+        (1, 900, serde_json::json!({})),
+        (
+            2,
+            600,
+            serde_json::json!({"a":{"Id":model(UnitClass::Jet),"Cost":100}}),
+        ),
+        (
+            3,
+            600,
+            serde_json::json!({"a":{"Id":model(UnitClass::Tank),"Cost":300}}),
+        ),
+    ] {
+        let raw = serde_json::json!({"matchInfo":{"Data":{"31":{
+            "TeamId":1,"OldRating":1500,"NewRating":1511,"UnitData":units,
+            "DestructionScore":100*id,"LossesScore":50,"ObjectivesCaptured":id,"TotalSpawnedUnitScore":900
+        },"42":{"TeamId":0}}}});
+        db.save_report(
+            MatchId(id),
+            &raw.to_string(),
+            ReportMeta {
+                duration_secs: Some(seconds),
+                start_time: Some(t(id as i64)),
+                ..Default::default()
+            },
+            t(999),
+        )?;
+    }
+    let f = StudyFilter::default().career();
+    let radar = StudyCache::default()
+        .load(&db, &f)?
+        .summary(&f, never)
+        .radar;
+    assert_eq!(radar.games, 3);
+    assert_eq!(
+        (
+            radar.destruction_games,
+            radar.loss_games,
+            radar.efficiency_games
+        ),
+        (1, 1, 3)
+    );
+    assert_eq!(radar.combat, [Some(300.), Some(2.), Some(150.), Some(80.)]);
+    assert_eq!(radar.preference_games, 2);
+    assert_eq!(
+        radar.preferences,
+        [0., 0., 0., 50., 0., 0., 0., 50.].map(Some)
+    );
     Ok(())
 }

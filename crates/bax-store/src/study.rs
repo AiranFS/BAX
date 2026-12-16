@@ -78,7 +78,7 @@ pub(crate) fn install_tracking(conn: &Connection) -> Result<()> {
         "match_journals",
     ] {
         let id = if table == "matches" { "id" } else { "match_id" };
-        // 单位价格缓存批量回填只改 model_values，不参与战绩投影。
+        // 打开库时批量回填 model_values，战绩索引初载时一并读取，避免逐行写入变更表。
         let columns = if table == "report_player_units" {
             "OF match_id,player_id,start_time,unit_ids,team_id,rating_delta,report_name,
              kills,losses,objectives,supplied_allies,spawned_score,destruction_score,

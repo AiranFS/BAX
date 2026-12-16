@@ -23,6 +23,7 @@ use std::{collections::BTreeSet, sync::Arc};
 struct Record {
     row: StudyRow,
     members: Vec<StudyMember>,
+    class_values: Vec<(bax_core::report::UnitClass, i64)>,
     day: Option<String>,
     log_map: Option<String>,
 }
@@ -81,6 +82,17 @@ impl Record {
             crate::specs::infer(&units, version).unwrap_or_default()
         };
         let faction = faction(&units, version);
+        let class_values = g
+            .model_values
+            .as_deref()
+            .filter(|_| ranked)
+            .and_then(|raw| serde_json::from_str(raw).ok())
+            .and_then(|models| {
+                crate::unit_preferences::class_values(unit_catalog::kinds(version), &models)
+            })
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
         Ok(Self {
             day: g.at.and_then(local_day),
             log_map: g.log_map.clone(),
@@ -109,6 +121,7 @@ impl Record {
                 journal: g.journal,
             },
             members: g.members,
+            class_values,
         })
     }
     fn relation(&self, member: &StudyMember) -> Relation {

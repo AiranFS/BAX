@@ -337,6 +337,7 @@ pub struct PlayerReport {
     pub composition: Vec<ClassShare>,
     /// 按单位类型，出兵价值从高到低。
     pub units: Vec<UnitRow>,
+    pub spawned_score: Option<i64>,
 }
 
 /// 一个兵种在某名玩家出兵里的份额。
@@ -659,6 +660,7 @@ pub fn analyze(input: &ReportInput, catalog: &HashMap<i64, UnitKind>) -> MatchAn
             team: p.team,
             old_rating: p.old_rating,
             new_rating: p.new_rating,
+            spawned_score: p.spawned_score,
             deployed_value: official,
             destruction_score: p.destruction_score,
             losses_score: p.losses_score,

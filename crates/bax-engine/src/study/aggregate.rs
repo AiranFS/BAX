@@ -1,4 +1,5 @@
 use super::*;
+use crate::{radar_distribution::PlayerTotals, unit_preferences::CLASSES};
 use std::collections::{BTreeMap, HashMap};
 
 impl StudyTotals {
@@ -52,6 +53,22 @@ impl CareerPerformance {
     }
 }
 
+impl From<PlayerTotals> for CareerRadar {
+    fn from(totals: PlayerTotals) -> Self {
+        let combat = totals.combat_means();
+        let preference = totals.preference.preference();
+        Self {
+            combat,
+            games: totals.combat_games,
+            destruction_games: totals.destruction_games,
+            loss_games: totals.loss_games,
+            efficiency_games: totals.efficiency_games,
+            preference_games: preference.as_ref().map_or(0, |p| p.games),
+            preferences: CLASSES.map(|class| preference.as_ref().map(|p| p.percents[&class])),
+        }
+    }
+}
+
 impl CareerStreaks {
     /// 按最早到最近遍历已知日期；平局、取消和未知结果均中断序列。
     fn record(&mut self, outcome: StudyOutcome) {
@@ -82,6 +99,7 @@ impl StudyIndex {
             facets: self.facets.clone(),
             ..Default::default()
         };
+        let mut radar = PlayerTotals::default();
         let mut daily = BTreeMap::<_, StudyTotals>::new();
         let mut maps = BTreeMap::<_, StudyTotals>::new();
         let mut versions = BTreeMap::<_, StudyTotals>::new();
@@ -121,6 +139,18 @@ impl StudyIndex {
             if let Some(p) = &r.performance {
                 result.performance.add(p);
             }
+            if r.mode == MatchMode::Ranked {
+                if let Some(p) = &r.performance {
+                    radar.add_scores(
+                        r.duration_ms.map(|ms| ms / 1000),
+                        p.destruction_score,
+                        p.objectives,
+                        p.loss_score,
+                        p.spawned_score,
+                    );
+                }
+                radar.preference.add_game(game.class_values.iter().copied());
+            }
             for member in &game.members {
                 if game.relation(member) != Relation::Teammate {
                     continue;
@@ -141,6 +171,7 @@ impl StudyIndex {
         for outcome in outcomes.into_iter().rev() {
             result.streaks.record(outcome);
         }
+        result.radar = radar.into();
         result.ratings.reverse();
         result.daily = groups(daily);
         result.maps = groups(maps);

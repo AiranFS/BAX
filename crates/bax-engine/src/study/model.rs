@@ -166,6 +166,22 @@ pub struct CareerSummary {
     pub ratings: Vec<bax_store::MatchRating>,
     pub performance: CareerPerformance,
     pub streaks: CareerStreaks,
+    pub radar: CareerRadar,
+}
+
+#[derive(Debug, Default, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct CareerRadar {
+    #[cfg_attr(feature = "ts", ts(type = "(number | null)[]"))]
+    pub combat: [Option<f64>; 4],
+    #[cfg_attr(feature = "ts", ts(type = "(number | null)[]"))]
+    pub preferences: [Option<f64>; 8],
+    pub games: u32,
+    pub destruction_games: u32,
+    pub loss_games: u32,
+    pub efficiency_games: u32,
+    pub preference_games: u32,
 }
 
 #[derive(Debug, Default, Clone, Serialize)]
