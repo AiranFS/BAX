@@ -388,8 +388,8 @@ pub fn set_overlay_locked(app: AppHandle, locked: bool) -> CommandResult {
 }
 
 #[tauri::command]
-pub fn get_overlay_viewport() -> Option<crate::snap::Rect> {
-    overlay::viewport()
+pub fn get_overlay_viewport(app: AppHandle) -> Option<crate::snap::Rect> {
+    overlay::viewport(&app)
 }
 
 #[tauri::command]

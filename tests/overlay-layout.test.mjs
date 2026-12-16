@@ -9,11 +9,12 @@ const match = { matchId: 2, phase: 'loading', connection: 'connected', rosterKno
 
 test('the dock uses live phases, independent of mode, roster completeness and clock', () => {
   for (const mode of ['ranked', 'custom', 'pve', 'unknown']) {
-    for (const [phase, target] of Object.entries({ waitingRoom: null, loading: 'briefing', deployment: 'battle', inBattle: 'battle', ended: 'result' })) {
+    for (const [phase, target] of Object.entries({ waitingRoom: 'briefing', loading: 'briefing', deployment: 'battle', inBattle: 'battle', ended: 'result' })) {
       assert.equal(dockStage({ ...match, mode, phase, rosterKnown: false }, settings, false, false), target);
     }
   }
-  assert.equal(dockStage({ ...match, connection:'reconnecting' }, settings), null);
+  assert.equal(dockStage({ ...match, connection:'reconnecting' }, settings), 'briefing');
+  assert.equal(dockStage({ ...match, phase:'inBattle', connection:'reconnecting' }, settings), 'battle');
   assert.equal(dockStage({ ...match, phase:'ended', connection:'disconnected' }, settings), 'menu');
   assert.equal(dockStage(null, settings), 'menu');
   assert.equal(dockStage(null, settings, true), null);
@@ -24,7 +25,18 @@ test('the dock uses live phases, independent of mode, roster completeness and cl
   assert.equal(dockStage(match, settings, true, false), null);
   assert.equal(dockStage(match, settings, false, true), null);
   assert.equal(dockStage(match, { ...settings, adaptiveLayout: false }), null);
-  assert.equal(dockStage({ ...match, phase:'ended' }, { ...settings, showPostMatch:false }), null);
+  assert.equal(dockStage({ ...match, phase:'ended' }, { ...settings, showPostMatch:false }), 'menu');
+});
+
+test('a transient viewport loss preserves the dock, but a game move or resize takes effect', () => {
+  const { nextViewport } = loadTs('../src/shared/overlay-layout.ts');
+  const game = { x:-3840, y:0, width:3840, height:2160 };
+  assert.equal(nextViewport(null, game), game);
+  assert.equal(nextViewport(game, null), game);
+  assert.equal(nextViewport(game, {...game}), game);
+  const moved = {...game, x:0, width:1920, height:1080};
+  assert.equal(nextViewport(game, moved), moved);
+  assert.equal(nextViewport(moved, {...moved, y:40}).y, 40);
 });
 
 test('roster and deployment can arrive in the same snapshot: show briefing for ten seconds or until combat', () => {

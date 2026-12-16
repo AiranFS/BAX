@@ -364,7 +364,7 @@ const stage = computed(() => dockStage(current.value, appearance.value, !snapsho
 const { dock, dpr } = useOverlayDock(stage, () => { lastSize = ""; relayout(); });
 const menu = computed(() => dock.value?.stage === "menu");
 const menuLog = computed(() => logStatus(snapshot.value?.log));
-const enabledAlerts = computed(() => snapshot.value?.reminders.filter(r => r.enabled) ?? []);
+const showClock = computed(() => !dock.value || (dock.value.stage === "battle" && expanded.value));
 const cells = computed(() => dock.value?.stage === "briefing" && current.value?.rosterKnown ? boardCells(items.value) : null);
 const layout = computed(() => dock.value ? dockSize(dock.value, !!cells.value, dpr.value, appearance.value) : null);
 const countryText = (tone: RosterGroup["tone"]) => {
@@ -569,6 +569,7 @@ provide(overlayTooltipKey, {
   },
 });
 let layoutFrame = 0;
+const positioned = ref(false);
 
 const workArea = ref({ width: screen.availWidth, height: screen.availHeight });
 function onWindowResize() {
@@ -584,7 +585,8 @@ async function fitWindow() {
     return;
   }
   const el = root.value ?? panel.value;
-  if (!el || !snapshot.value) return;
+  // Wait for the first native viewport instead of fitting the saved sidebar for one frame.
+  if (!el || !snapshot.value || (stage.value && !dock.value)) return;
   const rect = el.getBoundingClientRect();
   const width = Math.ceil(rect.width);
   const height = Math.ceil(rect.height + tipTop.value + tipBottom);
@@ -597,6 +599,7 @@ async function fitWindow() {
   fitting = true;
   try {
     await commands.fitOverlay(width, height, inset, dock.value, tipBottom);
+    positioned.value = true;
   } catch {
     lastSize = "";
   } finally {
@@ -655,6 +658,7 @@ watch([appearance, dock, dpr], relayout, { flush: "post" });
     ref="root"
     class="overlay-root"
     :style="{
+      visibility: positioned ? undefined : 'hidden',
       zoom: hudZoom,
       width: (hudCover ? BASE_COVER_WIDTH : layout?.width ?? Math.min(appearance.width, workArea.width / appearance.scale)) + 'px',
     }"
@@ -711,9 +715,6 @@ watch([appearance, dock, dpr], relayout, { flush: "post" });
           :title="emptyText" :data-tauri-drag-region="locked ? undefined : ''">
           {{ menuLog.needsDirectory ? tr("请检查日志目录") : emptyText }}
         </span>
-        <span class="menu-alerts" :title="enabledAlerts.map(r => r.label).join(' · ')" :data-tauri-drag-region="locked ? undefined : ''">
-          {{ tr("提醒") }} <b>{{ enabledAlerts.length }}</b>
-        </span>
       </template>
       <template v-else>
       <span class="phase" :class="[current?.phase, outcome && 'verdict', outcome?.tone]" :data-tauri-drag-region="locked ? undefined : ''">
@@ -721,7 +722,7 @@ watch([appearance, dock, dpr], relayout, { flush: "post" });
       </span>
       <span v-if="dock && !postMatch" class="context" :title="matchContext" :data-tauri-drag-region="locked ? undefined : ''">{{ shortContext }}</span>
       <span v-if="dock?.stage !== 'battle'" class="map" :title="displayMap ? mapLabel(displayMap) : undefined" :data-tauri-drag-region="locked ? undefined : ''">{{ displayMap ? mapLabel(displayMap) : "" }}</span>
-      <span v-if="current?.phase !== 'ended'" class="timer num" :class="{ countdown: countingDown, 'replay-id': !!replay }">{{ clockText }}</span>
+      <span v-if="showClock && current?.phase !== 'ended'" class="timer num" :class="{ countdown: countingDown, 'replay-id': !!replay }">{{ clockText }}</span>
       </template>
       <span class="tools">
         <button v-if="menu" class="menu-main" :title="tr('打开主窗口')" @click="run(commands.openMainWindow)">
@@ -807,7 +808,7 @@ watch([appearance, dock, dpr], relayout, { flush: "post" });
       </svg>
       {{ activeAlert.label }}
     </div>
-    <div v-else-if="!hudCover && nextReminder && current?.phase !== 'ended'" class="next">
+    <div v-else-if="showClock && !hudCover && nextReminder && current?.phase !== 'ended'" class="next">
       <span class="reminder-label" :title="nextReminder.label">{{ tr("{0} · 还有", nextReminder.label) }}</span> <span class="num">{{ reminderTime }}</span>
     </div>
 

@@ -27,9 +27,7 @@
 .menu-status::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 6px 2px 0; border-radius: 50%; background: var(--bax-soft); }
 .menu-status.ready::before { background: var(--bax-good); }
 .menu-status.warn::before { background: var(--bax-warn); }
-.menu-alerts { margin-left: auto; white-space: nowrap; font-size: 11px; color: var(--bax-soft); }
-.menu-alerts b { margin-left: 2px; font-size: 13px; color: var(--bax-overlay-value); pointer-events: none; }
-.panel[data-dock="menu"] .tools { margin-left: 0; padding-left: 6px; border-left: 1px solid var(--bax-border); }
+.panel[data-dock="menu"] .tools { margin-left: auto; padding-left: 6px; border-left: 1px solid var(--bax-border); }
 .panel[data-dock="menu"] .tools button { width: 25px; height: 26px; }
 .panel[data-dock="briefing"] { --direction: to left; }
 .panel[data-dock] header {
@@ -39,6 +37,16 @@
   color: var(--bax-fg);
   background: var(--bax-overlay-head-bg);
   min-height: 22px;
+}
+/* Orbital pairs a light roster with a graphite header. Keep every header control
+   on its own palette, including the hover state and the post-match verdict. */
+[data-skin="orbital"] .panel[data-dock] header {
+  --bax-soft: var(--bax-overlay-head-muted);
+  --bax-accent-text: var(--bax-overlay-head-warn);
+  --bax-bad: #ff9686;
+  --bax-border: rgb(255 255 255 / 24%);
+  --bax-selected-bg: var(--bax-overlay-head-surface);
+  padding-inline: 6px;
 }
 .panel[data-dock] header::before, .panel[data-dock] header::after, .panel[data-dock] .timer::after { display: none; }
 .panel[data-dock] .phase {
@@ -110,7 +118,7 @@
 .panel[data-dock="battle"] header { gap: 5px; }
 .panel[data-dock="battle"] .phase { font-size: 11px; color: var(--bax-soft); }
 .panel[data-dock="battle"] .context { flex: 1; order: 1; }
-.panel[data-dock="battle"] .timer { font-size: 17px; font-weight: 700; }
+.panel[data-dock="battle"] .timer { font-size: 12px; font-weight: 600; }
 .panel[data-dock="battle"] .tools { order: 2; }
 .panel[data-dock="battle"] .timer.countdown { color: var(--bax-warn); }
 .panel[data-dock="battle"] .detail-map { margin-top: 5px; }

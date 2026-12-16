@@ -9,16 +9,23 @@ export type DockStage = "menu" | "briefing" | "battle" | "result";
 export interface GameViewport { x: number; y: number; width: number; height: number }
 export interface OverlayDock { stage: DockStage; viewport: GameViewport }
 
+// A missing sample during Alt+Tab must not send a free-sidebar resize or discard drag offsets.
+export function nextViewport(previous: GameViewport | null, sample: GameViewport | null) {
+  if (!sample || (previous && sample.x === previous.x && sample.y === previous.y &&
+    sample.width === previous.width && sample.height === previous.height)) return previous;
+  return sample;
+}
+
 export function dockStage(match: MatchView | null, prefs: OverlayAppearance, offline = false, cover = false, readingRoster = false): DockStage | null {
   if (!prefs.adaptiveLayout || offline || cover) return null;
   if (!match || match.connection === "disconnected") return "menu";
-  if (match.connection !== "connected") return null;
   switch (match.phase) {
+    case "waitingRoom":
     case "loading": return "briefing";
     // In game 1.3 the roster and deployment events can be just 14 ms apart.
     case "deployment": return readingRoster && !match.rejoined ? "briefing" : "battle";
     case "inBattle": return "battle";
-    case "ended": return prefs.showPostMatch ? "result" : null;
+    case "ended": return prefs.showPostMatch ? "result" : "menu";
     default: return null;
   }
 }

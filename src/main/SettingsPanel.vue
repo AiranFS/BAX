@@ -113,9 +113,9 @@ async function changeExperiment(key: "showExperimentalFeatures" | "airPrediction
 }
 const battle = useSetting(snapshot, "ui.battle");
 const overlayStages = [
-  { key: "menuScale", label: "游戏主菜单", description: "顶部居中显示日志状态和已启用的提醒数量。" },
+  { key: "menuScale", label: "游戏主菜单", description: "顶部居中显示日志状态，可打开主窗口。" },
   { key: "briefingScale", label: "加载名单", description: "左上双栏显示双方名单。名单与部署同时到达时保留 10 秒阅读时间。" },
-  { key: "battleScale", label: "部署与战斗", description: "游戏计分栏右侧显示日志计时和提醒，可手动展开名单。" },
+  { key: "battleScale", label: "部署与战斗", description: "游戏计分栏右侧显示对阵，展开查看名单、计时和提醒。" },
   { key: "resultScale", label: "赛后摘要", description: "右下角显示对局摘要，向上展开详情。" },
 ] as const;
 type StageScale = typeof overlayStages[number]["key"];

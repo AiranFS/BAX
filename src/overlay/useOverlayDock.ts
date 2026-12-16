@@ -1,7 +1,7 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch, type Ref } from "vue";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { commands } from "../shared/engine";
-import type { DockStage, GameViewport, OverlayDock } from "../shared/overlay-layout";
+import { nextViewport, type DockStage, type GameViewport, type OverlayDock } from "../shared/overlay-layout";
 
 /** Geometry only. A focus change (e.g. to settings) should not move the overlay. */
 export function useOverlayDock(stage: Readonly<Ref<DockStage | null>>, reset: () => void) {
@@ -16,12 +16,7 @@ export function useOverlayDock(stage: Readonly<Ref<DockStage | null>>, reset: ()
     const refresh = async () => {
       const view = await commands.getOverlayViewport().catch(() => null);
       if (stopped) return;
-      const old = viewport.value;
-      // A previous game's bounds are stale once we leave the game for the desktop.
-      if (!view && stage.value === "menu") viewport.value = null;
-      if (view && (view.x !== old?.x || view.y !== old.y || view.width !== old.width || view.height !== old.height)) {
-        viewport.value = view;
-      }
+      viewport.value = nextViewport(viewport.value, view);
       dpr.value = window.devicePixelRatio || 1;
       timer = window.setTimeout(refresh, 1000);
     };

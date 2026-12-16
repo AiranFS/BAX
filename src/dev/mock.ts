@@ -468,6 +468,10 @@ export function installMock(options: {
     };
   }
   const adaptive = adaptiveMode(params);
+  if (!adaptive && options.fitOverlay) {
+    // The legacy dev page deliberately previews the free sidebar without a game viewport.
+    fixtureSnapshot.ui["ui.overlay"] = { ...fixtureSnapshot.ui["ui.overlay"] as object, adaptiveLayout: false };
+  }
   if (adaptive) {
     setAdaptiveScene(adaptive, previewStages.find(s => s === params.get("stage")) ?? "loading");
     fixtureSnapshot.ui["ui.overlay"] = {

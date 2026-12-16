@@ -17,7 +17,7 @@ enum Stage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub struct Dock {
     stage: Stage,
-    viewport: Rect,
+    pub(super) viewport: Rect,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]

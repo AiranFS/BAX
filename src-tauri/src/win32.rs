@@ -155,9 +155,31 @@ pub fn foreground_game_context() -> Option<(usize, [i32; 4])> {
     ))
 }
 
+fn game_window() -> Option<HWND> {
+    use windows::core::w;
+    use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
+    // SAFETY: 两个参数都是以 NUL 结尾的常量，只查找目标窗口。
+    let hwnd = unsafe { FindWindowW(w!("UnityWndClass").as_ptr(), w!("BrokenArrow").as_ptr()) };
+    (!hwnd.is_null()).then_some(hwnd)
+}
+
+/// 自适应布局只关心客户区，不依赖输入焦点。最小化时沿用最近一次可用坐标。
+pub fn overlay_game_rect(previous: Option<crate::snap::Rect>) -> Option<crate::snap::Rect> {
+    let hwnd = game_window()?;
+    let Some((x, y, width, height)) = client_screen_rect(hwnd) else {
+        return previous;
+    };
+    Some(crate::snap::Rect {
+        x,
+        y,
+        width,
+        height,
+    })
+}
+
 fn foreground_game() -> Option<HWND> {
     use windows::core::w;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, GetClassNameW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetClassNameW;
     // 先按前台窗口类过滤，桌面输入时不枚举其它窗口，也不读取正在输入的标题。
     // SAFETY: 类名缓冲区大小以 UTF-16 单元计；常量字符串以 NUL 结尾。
     unsafe {
@@ -170,8 +192,7 @@ fn foreground_game() -> Option<HWND> {
         if class[..n as usize] != *w!("UnityWndClass").as_wide() {
             return None;
         }
-        (hwnd == FindWindowW(w!("UnityWndClass").as_ptr(), w!("BrokenArrow").as_ptr()))
-            .then_some(hwnd)
+        game_window().filter(|&game| game == hwnd)
     }
 }
 

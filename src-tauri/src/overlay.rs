@@ -810,18 +810,30 @@ pub(crate) fn temporary_geometry(window: &WebviewWindow) -> bool {
         })
 }
 
-pub fn viewport() -> Option<snap::Rect> {
+pub fn viewport(app: &AppHandle) -> Option<snap::Rect> {
     #[cfg(windows)]
     {
-        crate::win32::game_client_screen_rect().map(|(x, y, width, height)| snap::Rect {
-            x,
-            y,
-            width,
-            height,
-        })
+        let previous = app.try_state::<OverlayState>().and_then(|state| {
+            state
+                .layout
+                .lock()
+                .expect("悬浮窗布局")
+                .dock
+                .map(|dock| dock.viewport)
+        });
+        if let Some(rect) = crate::win32::overlay_game_rect(previous) {
+            return Some(rect);
+        }
     }
-    #[cfg(not(windows))]
-    None
+    // 游戏尚未启动时使用主屏工作区，不读取自由侧栏所在屏幕或保存坐标。
+    let monitor = app.primary_monitor().ok().flatten()?;
+    let area = monitor.work_area();
+    Some(snap::Rect {
+        x: area.position.x,
+        y: area.position.y,
+        width: area.size.width as i32,
+        height: area.size.height as i32,
+    })
 }
 
 pub fn reset_docks(app: &AppHandle) -> tauri::Result<()> {
