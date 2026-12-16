@@ -668,7 +668,7 @@
   "右上角": "Top right",
   "请检查日志目录": "Check log folder",
   "加载名单": "Loading roster",
-  "自动：排位和未知模式靠右，自定义和 PvE 靠左。": "Auto: right for ranked and unknown modes, left for custom and PvE.",
+  "等待室和加载名单固定在同一侧，默认靠右避开聊天框。": "The roster stays on the same side from the waiting room through loading. It defaults to the right to keep chat clear.",
   "部署与战斗": "Deployment and battle",
   "游戏计分栏右侧显示对阵，展开查看名单、计时和提醒。": "Team ratings sit beside the scoreboard. Expand for the roster, clock and alerts.",
   "赛后摘要": "Post-match summary",

@@ -145,13 +145,12 @@ const menuAnchors = [
   { value: "menuLeft", label: "左下角" },
 ] as const;
 const briefingSides = [
-  { value: "auto", label: "自动" },
-  { value: "left", label: "左上角" },
   { value: "right", label: "右上角" },
+  { value: "left", label: "左上角" },
 ] as const;
 const overlayStages = [
   { key: "menuScale", label: "游戏主菜单", description: "避开大厅顶部的返回按钮和准备状态。" },
-  { key: "briefingScale", label: "加载名单", description: "自动：排位和未知模式靠右，自定义和 PvE 靠左。" },
+  { key: "briefingScale", label: "加载名单", description: "等待室和加载名单固定在同一侧，默认靠右避开聊天框。" },
   { key: "battleScale", label: "部署与战斗", description: "游戏计分栏右侧显示对阵，展开查看名单、计时和提醒。" },
   { key: "resultScale", label: "赛后摘要", description: "右下角显示对局摘要，向上展开详情。" },
 ] as const;

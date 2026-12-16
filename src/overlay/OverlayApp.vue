@@ -361,7 +361,7 @@ const cover = ref<HudCover>({ active: false, width: 0, height: 0 });
 const hudCover = computed(() => current.value?.phase !== "ended" && captureEnabled.value && cover.value.active && appearance.value.coverTopHud && battle.value != null);
 const stage = computed(() => dockStage(current.value, appearance.value, !snapshot.value || !!replay.value || !!snapshot.value.log.selectedFile, hudCover.value));
 const { dock, dpr } = useOverlayDock(stage, () => { lastSize = ""; relayout(); });
-const dockTarget = computed(() => dockPlacement(dock.value, mode.value, appearance.value));
+const dockTarget = computed(() => dockPlacement(dock.value, appearance.value));
 const menu = computed(() => dock.value?.stage === "menu");
 const menuLog = computed(() => logStatus(snapshot.value?.log));
 const showClock = computed(() => !dock.value || (dock.value.stage === "battle" && expanded.value));

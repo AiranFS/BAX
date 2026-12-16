@@ -56,17 +56,21 @@ test('deployment changes anchors immediately; only the collapse threshold contro
   }
 });
 
-test('loading side is a placement choice only, including ordinary live matches with unknown mode', () => {
+test('briefing keeps its anchor as the waiting room resolves to a match mode', () => {
   const { dockPlacement } = loadTs('../src/shared/overlay-layout.ts');
-  const briefing = { stage:'briefing', viewport:{x:0,y:0,width:1920,height:1080} };
-  for (const mode of ['ranked','unknown','custom','pve']) {
-    assert.equal(dockPlacement(briefing, mode, settings).stage, ['custom','pve'].includes(mode) ? 'briefing' : 'briefingRight');
-    assert.equal(dockPlacement(briefing, mode, {...settings,briefingSide:'left'}).stage,'briefing');
-    assert.equal(dockPlacement(briefing, mode, {...settings,briefingSide:'right'}).stage,'briefingRight');
-    assert.equal(dockPlacement({...briefing,stage:'battle'},mode,settings).stage,'battle');
+  const viewport = { x:0, y:0, width:3840, height:2160 };
+  for (const [briefingSide, anchor] of [['left', 'briefing'], ['right', 'briefingRight']]) {
+    const prefs = { ...settings, briefingSide };
+    for (const mode of ['ranked', 'custom', 'pve', 'unknown']) {
+      const place = m => dockPlacement({ stage: dockStage(m, prefs), viewport }, prefs).stage;
+      assert.equal(place({ ...match, phase:'waitingRoom', mode:'unknown', rosterKnown:false }), anchor);
+      assert.equal(place({ ...match, mode }), anchor);
+      assert.equal(place({ ...match, mode, connection:'reconnecting' }), anchor);
+      assert.equal(place({ ...match, mode, phase:'deployment' }), 'battle');
+    }
   }
-  assert.equal(dockPlacement(null,'ranked',settings),null);
-  assert.equal(dockPlacement({...briefing,stage:'menu'},'unknown',{...settings,menuAnchor:'menuBelow'}).stage,'menuBelow');
+  assert.equal(dockPlacement(null, settings), null);
+  assert.equal(dockPlacement({ stage:'menu', viewport }, { ...settings, menuAnchor:'menuBelow' }).stage, 'menuBelow');
 });
 
 test('only this match’s known report overrides live mode; editing a single-sided game adds no empty opponent', () => {

@@ -17,6 +17,17 @@ test('menu defaults below the lobby ready status and respects saved corner choic
   }
 });
 
+test('loading defaults to the right for new and legacy automatic settings, preserving manual sides', () => {
+  const snapshot = shallowRef(null);
+  const overlay = useSetting(snapshot, 'ui.overlay');
+  assert.equal(overlay.value.briefingSide, 'right');
+  for (const [briefingSide, expected] of [['auto', 'right'], ['left', 'left'], ['right', 'right']]) {
+    snapshot.value = { ui: { 'ui.overlay': { briefingSide, briefingScale: 1.2 } } };
+    assert.equal(overlay.value.briefingSide, expected);
+    assert.equal(overlay.value.briefingScale, 1.2);
+  }
+});
+
 test('legacy sidebar preferences survive the switch to adaptive layout without scaling the game stages', () => {
   const sidebar = { width: 480, scale: 1.45, snapEdges: false, autoExpand: false, showPostMatch: false };
   const snapshot = shallowRef({ ui: { 'ui.overlay': sidebar } });

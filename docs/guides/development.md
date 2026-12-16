@@ -92,7 +92,7 @@ npx vite                          # 然后打开下面的地址
 # http://localhost:1420/dev/replay.html            回放画面与单位模型，见下
 ```
 
-分阶段预览用 `adaptive=ranked`（完整 5v5 与赛后战报）、`custom`（3v2、旁观者和缺失资料）或 `pve`（单边两人）。`stage` 可选 `menu`（主菜单）、`waitingRoom`、`loading`、`deployment`、`battle`、`ended`、`exited`。加 `&controls` 可切换模式和阶段、触发提醒、重置位置。直接进入部署时，名单保留 10 秒后再切换；浏览器预览的拖动位置只在本页有效。原生坐标、穿透和重启后的位置记忆用桌面程序配合游戏验收。
+分阶段预览用 `adaptive=ranked`（完整 5v5 与赛后战报）、`custom`（3v2、旁观者和缺失资料）或 `pve`（单边两人）。`stage` 可选 `menu`（主菜单）、`waitingRoom`、`loading`、`deployment`、`battle`、`ended`、`exited`。加 `&controls` 可切换模式和阶段、触发提醒、重置位置。等待室与加载名单保持同侧，进入部署时立即切到局内位置；浏览器预览的拖动位置只在本页有效。原生坐标、穿透和重启后的位置记忆用桌面程序配合游戏验收。
 
 `dev/replay.html` 只预览回放渲染器（[回放画面](../reference/replay-visuals.md)），不接 `mockIPC`。地址参数：`?tab=models` 打开单位与射弹图鉴；`?scenario=lineup` 或 `stress` 换场景；`?theme=thermal` 换主题；`?t=42&paused` 停在第 42 秒；`?map=airbase` 读取 `public/replay-maps/airbase/` 里随仓库分发的地形。补充单位模型或建筑模型的流程和要准备的信息见[回放建模指南](replay-modeling.md)。
 

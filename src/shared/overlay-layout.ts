@@ -13,15 +13,14 @@ export interface OverlayDock { stage: DockStage; viewport: GameViewport }
 export type DockAnchor = DockStage | "briefingRight" | "menuBelow" | "menuLeft";
 export interface DockPlacement { stage: DockAnchor; viewport: GameViewport }
 
-export function dockPlacement(dock: OverlayDock | null, mode: MatchMode, prefs: OverlayAppearance): DockPlacement | null {
+export function dockPlacement(dock: OverlayDock | null, prefs: OverlayAppearance): DockPlacement | null {
   if (!dock) return null;
   if (dock.stage === "menu") {
     const anchor = prefs.menuAnchor;
     return anchor === "menuLeft" || anchor === "menuBelow" ? { ...dock, stage: anchor } : dock;
   }
-  // live_mode cannot distinguish an ordinary ranked match from a custom one without spectators.
-  if (dock.stage === "briefing" && (prefs.briefingSide === "right" ||
-      (prefs.briefingSide !== "left" && (mode === "ranked" || mode === "unknown")))) {
+  // Match mode can resolve after the waiting room is visible. Keep the same drag anchor.
+  if (dock.stage === "briefing" && prefs.briefingSide === "right") {
     return { ...dock, stage: "briefingRight" };
   }
   return dock;
