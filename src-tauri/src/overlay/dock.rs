@@ -24,7 +24,15 @@ pub struct Dock {
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
-pub struct Docks(BTreeMap<Stage, (f64, f64)>);
+pub struct Docks(BTreeMap<Stage, Offset>);
+
+// 游戏内沿用旧版 [dx, dy]；副屏位置相对工作区，独立于游戏分辨率。
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+enum Offset {
+    Game(f64, f64),
+    Screen { monitor: String, x: i32, y: i32 },
+}
 
 impl Dock {
     pub fn valid(&self) -> bool {
@@ -87,6 +95,40 @@ impl Dock {
 }
 
 impl Docks {
+    pub fn drag_to_screen(&mut self, dock: Dock, rect: Rect, monitor: String, area: Rect) {
+        self.0.insert(
+            dock.stage,
+            Offset::Screen {
+                monitor,
+                x: rect.x - area.x,
+                y: rect.y - area.y,
+            },
+        );
+    }
+
+    pub fn bounds_on(
+        &self,
+        dock: Dock,
+        width: i32,
+        height: i32,
+        tooltip: (i32, i32),
+        work_area: impl FnOnce(&str) -> Option<Rect>,
+    ) -> Rect {
+        if let Some(Offset::Screen { monitor, x, y }) = self.0.get(&dock.stage)
+            && let Some(area) = work_area(monitor)
+        {
+            let width = width.clamp(1, area.width);
+            let height = height.clamp(1, area.height);
+            return Rect {
+                x: area.x + (*x).clamp(0, area.width - width),
+                y: area.y + y.saturating_sub(tooltip.0).clamp(0, area.height - height),
+                width,
+                height,
+            };
+        }
+        self.bounds(dock, width, height, tooltip)
+    }
+
     pub fn bounds(
         &self,
         dock: Dock,
@@ -98,7 +140,10 @@ impl Docks {
         let width = width.clamp(1, v.width);
         let height = height.clamp(1, v.height);
         let (x, y) = dock.origin(width, height - tooltip_bottom.clamp(0, height), tooltip_top);
-        let (dx, dy) = self.0.get(&dock.stage).copied().unwrap_or_default();
+        let (dx, dy) = match self.0.get(&dock.stage) {
+            Some(Offset::Game(x, y)) => (*x, *y),
+            _ => (0., 0.),
+        };
         Rect {
             x: ((x + dx * dock.scale()).round() as i32).clamp(v.x, v.x + v.width - width),
             y: ((y + dy * dock.scale()).round() as i32).clamp(v.y, v.y + v.height - height),
@@ -112,8 +157,10 @@ impl Docks {
         let v = dock.viewport;
         let dx = f64::from(rect.x.clamp(v.x, v.x + (v.width - rect.width).max(0))) - x;
         let dy = f64::from(rect.y.clamp(v.y, v.y + (v.height - rect.height).max(0))) - y;
-        self.0
-            .insert(dock.stage, (dx / dock.scale(), dy / dock.scale()));
+        self.0.insert(
+            dock.stage,
+            Offset::Game(dx / dock.scale(), dy / dock.scale()),
+        );
     }
 
     pub fn reset(&mut self) {
@@ -340,6 +387,25 @@ mod tests {
         assert_eq!(
             Docks::default().bounds(dock(Battle), 385, 108, (0, 0)),
             at(1519, 112, 385, 108)
+        );
+    }
+
+    #[test]
+    fn drag_to_secondary_survives_layout_and_restart() {
+        let mut docks = Docks::default();
+        let rect = at(-1200, 900, 320, 40);
+        let area = at(-3440, 717, 3440, 1440);
+        docks.drag_to_screen(dock(Menu), rect, "left".into(), area);
+        let loaded: Docks = serde_json::from_str(&serde_json::to_string(&docks).unwrap()).unwrap();
+        let screen = |name: &str| (name == "left").then_some(area);
+        assert_eq!(loaded.bounds_on(dock(Menu), 320, 40, (0, 0), screen), rect);
+        assert_eq!(
+            loaded.bounds_on(dock(Menu), 320, 90, (50, 0), screen),
+            at(-1200, 850, 320, 90)
+        );
+        assert_eq!(
+            loaded.bounds_on(dock(Menu), 320, 40, (0, 0), |_| None),
+            at(1560, 984, 320, 40)
         );
     }
 

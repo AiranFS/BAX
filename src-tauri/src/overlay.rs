@@ -254,7 +254,25 @@ pub fn create(
                             width: size.width as i32,
                             height: size.height as i32,
                         };
-                        placement::update_docks(&handle, |docks| docks.drag(dock, rect));
+                        let target = window.current_monitor().ok().flatten();
+                        let v = dock.viewport;
+                        let game = window
+                            .monitor_from_point(
+                                f64::from(v.x + v.width / 2),
+                                f64::from(v.y + v.height / 2),
+                            )
+                            .ok()
+                            .flatten();
+                        placement::update_docks(&handle, |docks| {
+                            if let (Some(target), Some(game)) = (target, game)
+                                && target.position() != game.position()
+                                && let Some(name) = target.name()
+                            {
+                                docks.drag_to_screen(dock, rect, name.clone(), work_area(&target));
+                            } else {
+                                docks.drag(dock, rect);
+                            }
+                        });
                     }
                 } else if layout.dock.is_some() {
                     return;
@@ -784,9 +802,12 @@ fn snap_to_edges(app: &AppHandle) {
     }
     let (x, y) = if let Some(dock) = layout.dock {
         let size = PhysicalSize::new(rect.width, rect.height);
-        let target = app
-            .state::<placement::WindowMemory>()
-            .dock_bounds(dock, size, (0, 0));
+        let target = app.state::<placement::WindowMemory>().dock_bounds(
+            &window.available_monitors().unwrap_or_default(),
+            dock,
+            size,
+            (0, 0),
+        );
         (target.x, target.y)
     } else if snap_enabled(app) {
         snap::snap(rect, area, (SNAP_DISTANCE * scale).round() as i32)
@@ -827,13 +848,17 @@ pub fn viewport(app: &AppHandle) -> Option<snap::Rect> {
     }
     // 游戏尚未启动时使用主屏工作区，不读取自由侧栏所在屏幕或保存坐标。
     let monitor = app.primary_monitor().ok().flatten()?;
+    Some(work_area(&monitor))
+}
+
+pub(crate) fn work_area(monitor: &tauri::Monitor) -> snap::Rect {
     let area = monitor.work_area();
-    Some(snap::Rect {
+    snap::Rect {
         x: area.position.x,
         y: area.position.y,
         width: area.size.width as i32,
         height: area.size.height as i32,
-    })
+    }
 }
 
 pub fn reset_docks(app: &AppHandle) -> tauri::Result<()> {
@@ -867,9 +892,12 @@ pub fn fit(
         let size = logical.to_physical(scale);
         let top = (tooltip_top.unwrap_or_default() * scale).round() as i32;
         let bottom = (tooltip_bottom * scale).round() as i32;
-        let rect = app
-            .state::<placement::WindowMemory>()
-            .dock_bounds(dock, size, (top, bottom));
+        let rect = app.state::<placement::WindowMemory>().dock_bounds(
+            &window.available_monitors().unwrap_or_default(),
+            dock,
+            size,
+            (top, bottom),
+        );
         return set_bounds(&window, rect);
     }
     if layout.restores_free(previous)

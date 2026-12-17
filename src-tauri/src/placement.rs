@@ -159,12 +159,25 @@ impl WindowMemory {
         );
     }
 
-    pub fn dock_bounds(&self, dock: Dock, size: PhysicalSize<i32>, tooltip: (i32, i32)) -> Rect {
-        self.cache
-            .lock()
-            .expect("窗口布局")
-            .docks
-            .bounds(dock, size.width, size.height, tooltip)
+    pub fn dock_bounds(
+        &self,
+        monitors: &[tauri::Monitor],
+        dock: Dock,
+        size: PhysicalSize<i32>,
+        tooltip: (i32, i32),
+    ) -> Rect {
+        self.cache.lock().expect("窗口布局").docks.bounds_on(
+            dock,
+            size.width,
+            size.height,
+            tooltip,
+            |name| {
+                let monitor = monitors
+                    .iter()
+                    .find(|m| m.name().map(String::as_str) == Some(name))?;
+                Some(crate::overlay::work_area(monitor))
+            },
+        )
     }
 }
 
