@@ -21,7 +21,7 @@ use tokio::sync::mpsc;
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Request {
     id: MatchId,
-    cooldown_window: Option<VersionWindow>,
+    version_window: Option<VersionWindow>,
     members: Vec<Member>,
 }
 impl Request {
@@ -59,7 +59,7 @@ impl Request {
         members.retain(|m| !duplicates.contains(&m.id));
         (!members.is_empty()).then_some(Self {
             id: m.match_id,
-            cooldown_window: VersionWindow::for_game(
+            version_window: VersionWindow::for_game(
                 s.game_version.as_deref(),
                 m.discovered_at.as_millis().div_euclid(1000),
             ),
@@ -145,20 +145,22 @@ fn ranked_facts(
     }
     let log = store.match_record(id).ok().flatten();
     let version = log.as_ref().and_then(|r| r.game_version.as_deref());
-    let mut facts = Facts::ranked(info, unit_catalog::kinds(version))?;
     let supported = window.is_some_and(|w| w.matches(version, info));
+    let disconnected = log.as_ref().is_some_and(|log| {
+        log.rejoined || matches!(log.end_cause, Some(bax_core::ExitCause::ConnectionLost))
+    });
+    let mut facts = Facts::ranked(
+        info,
+        unit_catalog::kinds(version),
+        supported && !disconnected,
+    )?;
     if let Some(log) = log {
-        if (log.rejoined || matches!(log.end_cause, Some(bax_core::ExitCause::ConnectionLost)))
-            && let Some(me) = log.self_id
-        {
-            facts.local_disconnect(me);
-        }
         facts.map = facts.map.or(log.map);
         facts.start = facts
             .start
             .or_else(|| log.clock.map(|c| c.start_at.as_millis().div_euclid(1000)));
     }
-    if supported {
+    if facts.eligible_for_limits {
         let key = format!("cd/{}/v4/{id}", crate::cooldowns::VERSION);
         let cached = store
             .reference(&key)
@@ -223,7 +225,7 @@ pub(crate) async fn scan(
                 if visited.insert(*id) {
                     // 名单还在陆续到达；已取消的旧扫描最多再解析一份本地战报。
                     tokio::task::yield_now().await;
-                    if let Some(f) = local_facts(store, req.cooldown_window, *id) {
+                    if let Some(f) = local_facts(store, req.version_window, *id) {
                         facts.insert(*id, f);
                     }
                 }
@@ -275,7 +277,7 @@ pub(crate) async fn scan(
                 continue;
             }
             attempted.insert(id);
-            if let Some(f) = local_facts(&mut store, req.cooldown_window, id) {
+            if let Some(f) = local_facts(&mut store, req.version_window, id) {
                 facts.insert(id, f);
                 changed = true;
                 continue;
@@ -300,7 +302,7 @@ pub(crate) async fn scan(
                         }
                         facts.insert(
                             id,
-                            ranked_facts(&mut store, id, &r.data, fetched, req.cooldown_window),
+                            ranked_facts(&mut store, id, &r.data, fetched, req.version_window),
                         );
                         changed = true;
                     }
@@ -350,18 +352,23 @@ mod tests {
         let first = crate::cooldowns::FIRST_OBSERVED;
         let until = first + 2700;
         let current = Some(crate::cooldowns::VERSION);
-        for (start, game, expected_red) in [
-            (first, current, true),
-            (first, None, false),
-            (first, Some("other"), false),
-            (first - 1, current, false),
-            (first + 1, current, false),
+        for (start, game, deserter, transfer, expected_red) in [
+            (first, current, false, false, true),
+            (first, current, true, false, false),
+            (first, current, false, true, false),
+            (first, None, false, false, false),
+            (first, Some("other"), false, false, false),
+            (first - 1, current, false, false, false),
+            (first + 1, current, false, false, false),
         ] {
             // Same cache key and fetch time also exercise rechecking eligibility for cached hits.
             let mut data = (1..=10)
-                .map(|i| (i.to_string(), json!({"Id": i, "TeamId": i64::from(i > 5)})))
+                .map(|i| (i.to_string(), json!({"Id": i, "TotalSpawnedUnitScore": if i == 6 {15000} else {500}, "TeamId": i64::from(i > 5)})))
                 .collect::<serde_json::Map<_, _>>();
-            data["1"]["Deserter"] = json!(true);
+            data["1"]["Deserter"] = json!(deserter);
+            if transfer {
+                data["7"]["TransferredUnits"] = json!({"1": {}});
+            }
             data["6"]["UnitData"] = json!({
                 "a": {"Id":190,"OptionIds":[1604],"SpawnTime":start+138,"DeathTime":start+536},
                 "b": {"Id":190,"OptionIds":[1604],"SpawnTime":start+140,"DeathTime":start+533},
@@ -392,6 +399,7 @@ mod tests {
                 .find(|l| l.symbol == "挂");
             assert_eq!(red.is_some(), expected_red);
             if let Some(label) = red {
+                assert!(label.detail.contains("净出兵 15000"));
                 assert!(label.detail.contains(
                     "M270A2 GMLRS · 最多 2 份 · 15:24 出动，最早 28:44 可用 · 至少提前 800 秒"
                 ));
@@ -423,7 +431,7 @@ mod tests {
         };
         let req = Request {
             id: MatchId(10),
-            cooldown_window: None,
+            version_window: None,
             members: vec![member],
         };
         let mut facts = [

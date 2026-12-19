@@ -94,7 +94,7 @@ const exampleRating = computed<PlayerRating>(() => ({
   strength: includesStrength(exampleMode.value) ? exampleStrength : undefined,
   maggot: includesMaggot(exampleMode.value) ? "3.8 大腿" : undefined,
 }));
-const exampleKeys = ["unitPreference", "疑", "标", "车"];
+const exampleKeys = ["unitPreference", "挂", "标", "车"];
 const exampleRow = computed(() => exampleKeys.filter(key => placement(form.value, "overlay", key) === "row"));
 const exampleCard = computed(() => {
   const labels = exampleKeys.filter(key => placement(form.value, "overlay", key) === "hover").map(featureName);

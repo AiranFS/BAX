@@ -109,18 +109,17 @@ export const fixtureSnapshot: Snapshot = {
   ui: {},
   current: {
     mode: "unknown",
-    labels: { 101: [{symbol:"疑", detailEn:
-      "5v5 reports: deployment points minus 80% of refunds exceeded 1,000 + 5 × match duration in seconds. A transfer or disconnect may affect the result.\n\n11/24 20:15 · Match ID 9000101 · Net points 8620.0 / limit 8000 · Allied transfer",
+    labels: { 101: [{symbol:"挂", detailEn:
+      "Full 5v5 ranked matches on the current version: deployment points minus 80% of refunds exceeded 1,000 + 5 × match duration in seconds.\n\n11/24 20:15 · Match ID 9000101 · Net points 8620.0 / limit 8000",
       detail:[
       "仅统计多人对战（5v5）。",
-      "出兵分超限：出兵分 − 退款分 × 80% 超过 1000 + 5 × 对局秒数。",
-      "每场超限都伴随队友离场或同队移交。掉线可能提高队友收入，判定可能不准确。",
-      "", "11/24 20:15  煤山  ·  对局 ID 9000101  ·  净出兵 8620.0 / 上限 8000 · 同队有单位移交，可能短暂掉线",
+      "当前版本满编排位出兵分超限：出兵分 − 退款分 × 80% 超过 1000 + 5 × 对局秒数。",
+      "", "11/24 20:15  煤山  ·  对局 ID 9000101  ·  净出兵 8620.0 / 上限 8000",
     ].join("\n")}], 103:[{symbol:"挂",detailEn:
       "5v5 reports: 1 match with a cooldown flag in up to 15 recent ranked matches.\n\n11/24 20:15 · Match ID 9000101 · AAVP MICLIC · 14:30, available 15:14 · 44 s early",
       detail:[
       "仅统计多人对战（5v5）。",
-      "最近最多 15 场有效排位中，当前版本有 1 场单位冷却超限。单场超限即标「挂」。每场列出提前最多的一次出动。",
+      "最近最多 15 场有效排位中，当前版本有 1 场满编对局出现单位冷却超限。单场超限即标「挂」。每场列出提前最多的一次出动。",
       "", "11/24 20:15  煤山  ·  对局 ID 9000101  ·  AAVP MICLIC · 最多 2 份 · 14:30 出动，最早 15:14 可用 · 至少提前 44 秒",
      ].join("\n")}], 201:[{symbol:"挂",detailEn:
        "5v5 reports: 3 matches with cooldown flags in up to 15 recent ranked matches.\n\n11/24 20:15 · Match ID 9000101 · 44 s early\n11/23 18:10 · Match ID 9000102 · 90 s early\n11/22 12:40 · Match ID 9000103 · 25 s early",

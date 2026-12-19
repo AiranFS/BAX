@@ -22,6 +22,7 @@ pub(crate) type Labels = BTreeMap<PlayerId, Vec<PlayerLabel>>;
 #[derive(Default)]
 pub(crate) struct Facts {
     pub(crate) players: BTreeMap<PlayerId, Stats>,
+    pub(crate) eligible_for_limits: bool,
     duration: i64,
     pub(crate) start: Option<i64>,
     pub(crate) map: Option<String>,
@@ -37,21 +38,22 @@ pub(crate) struct Stats {
     jet_fuel: i64,
     class_known: bool,
     score: Option<f64>,
-    disconnected: bool,
-    transferred: bool,
     cooldown: Option<crate::cooldowns::Hit>,
 }
 impl Facts {
-    pub(crate) fn ranked(m: &MatchInfo, catalog: &HashMap<i64, UnitKind>) -> Option<Self> {
+    pub(crate) fn ranked(
+        m: &MatchInfo,
+        catalog: &HashMap<i64, UnitKind>,
+        mut eligible_for_limits: bool,
+    ) -> Option<Self> {
         if m.match_type.unwrap_or(0) != 0 || m.data.len() != 10 {
             return None;
         }
         let mut players = BTreeMap::new();
         for (id, p) in m.players() {
+            eligible_for_limits &= p.deserter != Some(true) && p.transferred_units.is_empty();
             let mut s = Stats {
                 team: p.team(),
-                disconnected: p.deserter == Some(true),
-                transferred: !p.transferred_units.is_empty(),
                 spawns: p.unit_data.len(),
                 class_known: !p.unit_data.is_empty(),
                 score: p
@@ -89,57 +91,26 @@ impl Facts {
         }
         Some(Self {
             players,
+            eligible_for_limits,
             duration: m.total_play_time_in_sec.unwrap_or(0),
             start: m.start_time.filter(|t| *t > 0),
             map: crate::postmatch::map_name(m.map_id, None),
         })
     }
 
-    pub(crate) fn local_disconnect(&mut self, id: PlayerId) {
-        if let Some(p) = self.players.get_mut(&id) {
-            p.disconnected = true;
-        }
-    }
-
     pub(crate) fn apply_cooldowns(&mut self, hits: crate::cooldowns::Hits) {
         for (id, hit) in hits {
-            let team = self.players.get(&id).and_then(|p| p.team);
-            if !self
-                .players
-                .values()
-                .any(|p| p.team == team && p.disconnected)
-                && let Some(p) = self.players.get_mut(&id)
-            {
+            if let Some(p) = self.players.get_mut(&id) {
                 p.cooldown = Some(hit);
             }
-        }
-    }
-
-    fn score_caveat(&self, id: PlayerId, s: &Stats) -> Option<(&'static str, &'static str)> {
-        if self
-            .players
-            .iter()
-            .any(|(mate, p)| *mate != id && p.team == s.team && p.disconnected)
-        {
-            Some(("队友离场或断线", "A teammate left or disconnected"))
-        } else if self
-            .players
-            .values()
-            .any(|p| p.team == s.team && p.transferred)
-        {
-            Some((
-                "同队有单位移交，可能短暂掉线",
-                "Units transferred within the team, possibly after a brief disconnect",
-            ))
-        } else {
-            None
         }
     }
 
     fn excess(&self, s: &Stats) -> Option<Description> {
         let cap = 1000.0 + 5.0 * self.duration as f64;
         let real = s.score?;
-        if self.duration <= 0
+        if !self.eligible_for_limits
+            || self.duration <= 0
             || real <= cap
             || self.players.values().any(|s| s.score.is_none())
             || self
@@ -341,7 +312,6 @@ pub(crate) fn evaluate_roster(
         let mut eff = vec![];
         let mut jets = vec![];
         let mut scores = vec![];
-        let mut clean_score = false;
         let mut cooldowns = vec![];
         for (i, mid) in history.matches.iter().enumerate() {
             let Some(f) = facts.get(mid).and_then(Option::as_ref) else {
@@ -351,17 +321,7 @@ pub(crate) fn evaluate_roster(
                 continue;
             };
             if let Some(v) = f.excess(s) {
-                let note = f.score_caveat(id, s);
-                clean_score |= note.is_none();
-                let (zh, en) = note.unwrap_or((
-                    "未见队友掉线或同队移交记录",
-                    "No teammate disconnect or transfer recorded",
-                ));
-                scores.push((
-                    *mid,
-                    f,
-                    Description::new(format!("{} · {zh}", v.zh), format!("{} · {en}", v.en)),
-                ));
+                scores.push((*mid, f, v));
             }
             if let Some(hit) = &s.cooldown {
                 cooldowns.push((
@@ -415,32 +375,22 @@ pub(crate) fn evaluate_roster(
             }
         }
         if !scores.is_empty() || !cooldowns.is_empty() {
-            let red = clean_score || !cooldowns.is_empty();
             let mut reasons = Vec::new();
             if !scores.is_empty() {
-                let mut rule = Description::new(
-                    "出兵分超限：出兵分 − 退款分 × 80% 超过 1000 + 5 × 对局秒数。",
-                    "Deployment points minus 80% of refunds exceeded 1,000 plus five times match duration in seconds.",
+                let rule = Description::new(
+                    "当前版本满编排位出兵分超限：出兵分 − 退款分 × 80% 超过 1000 + 5 × 对局秒数。",
+                    "In full 5v5 ranked matches on the current version, deployment points minus 80% of refunds exceeded 1,000 plus five times match duration in seconds.",
                 );
-                if !clean_score {
-                    rule.en.push_str("\nEach instance involved an allied disconnect or transfer. Disconnects may raise teammates’ income and affect this flag.");
-                    rule.zh.push_str("\n每场超限都伴随队友离场或同队移交。掉线可能提高队友收入，判定可能不准确。");
-                }
                 reasons.push(with_games(rule, scores));
             }
             if !cooldowns.is_empty() {
                 let rule = format!(
-                    "最近最多 15 场有效排位中，当前版本有 {} 场单位冷却超限。单场超限即标「挂」。每场列出提前最多的一次出动。",
+                    "最近最多 15 场有效排位中，当前版本有 {} 场满编对局出现单位冷却超限。单场超限即标「挂」。每场列出提前最多的一次出动。",
                     cooldowns.len()
                 );
-                reasons.push(with_games(Description::new(rule, format!("Units deployed before their cooldown expired in {} of the last 15 eligible ranked matches, using this game version. A single match triggers the flag. Each entry shows the earliest deployment relative to its cooldown.", cooldowns.len())), cooldowns));
+                reasons.push(with_games(Description::new(rule, format!("Units deployed before their cooldown expired in {} of the last 15 eligible ranked matches, counting only full 5v5 matches on the current version. A single match triggers the flag. Each entry shows the earliest deployment relative to its cooldown.", cooldowns.len())), cooldowns));
             }
-            add(
-                &mut out,
-                id,
-                if red { "挂" } else { "疑" },
-                Description::join(&reasons, "\n\n"),
-            );
+            add(&mut out, id, "挂", Description::join(&reasons, "\n\n"));
         }
         if remote.len() >= 3 {
             add(
@@ -607,6 +557,7 @@ mod tests {
             .collect();
         Facts {
             players,
+            eligible_for_limits: true,
             duration: 1800,
             ..Default::default()
         }
@@ -810,23 +761,28 @@ mod tests {
             evaluate(std::slice::from_ref(&member), &histories, facts)[&id][0].clone()
         };
         for f in facts.values_mut().flatten() {
-            f.players
-                .get_mut(&PlayerId(2))
-                .expect("valid test fixture")
-                .transferred = true;
+            f.eligible_for_limits = false;
         }
-        assert_eq!(label(&facts).symbol, "疑");
+        assert!(
+            evaluate(std::slice::from_ref(&member), &histories, &facts)
+                .get(&id)
+                .is_none_or(|labels| labels
+                    .iter()
+                    .all(|l| !matches!(l.symbol.as_str(), "疑" | "挂")))
+        );
         facts
             .get_mut(&ids[1])
             .expect("valid test fixture")
             .as_mut()
             .expect("valid test fixture")
-            .players
-            .get_mut(&PlayerId(2))
-            .expect("valid test fixture")
-            .transferred = false;
-        assert_eq!(label(&facts).symbol, "挂");
+            .eligible_for_limits = true;
+        let badge = label(&facts);
+        assert_eq!(badge.symbol, "挂");
+        assert!(badge.detail.contains("对局 ID 2"));
+        assert!(!badge.detail.contains("对局 ID 1"));
+        assert!(!badge.detail.contains("对局 ID 3"));
         for f in facts.values_mut().flatten() {
+            f.eligible_for_limits = true;
             f.players.get_mut(&id).expect("valid test fixture").score = Some(0.0);
         }
         for (i, mid) in ids.iter().enumerate() {

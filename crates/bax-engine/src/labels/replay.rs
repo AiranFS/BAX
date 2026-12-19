@@ -18,20 +18,13 @@ fn replay_archive() -> Result<(), Box<dyn std::error::Error>> {
     let mut elapsed = std::time::Duration::ZERO;
     let mut analyzed = 0;
     for line in lines {
-        let (mid, version, disconnected, info): (
-            MatchId,
-            Option<String>,
-            Option<PlayerId>,
-            MatchInfo,
-        ) = serde_json::from_str(&line?)?;
-        let Some(mut f) = Facts::ranked(&info, &catalog) else {
+        let (mid, version, disconnected, info): (MatchId, Option<String>, bool, MatchInfo) =
+            serde_json::from_str(&line?)?;
+        let supported = window.is_some_and(|w| w.matches(version.as_deref(), &info));
+        let Some(mut f) = Facts::ranked(&info, &catalog, supported && !disconnected) else {
             continue;
         };
-        if let Some(id) = disconnected {
-            f.local_disconnect(id);
-        }
-        let supported = window.is_some_and(|w| w.matches(version.as_deref(), &info));
-        if supported {
+        if f.eligible_for_limits {
             let started = std::time::Instant::now();
             let hits = crate::cooldowns::analyze(&info);
             elapsed += started.elapsed();
@@ -40,12 +33,11 @@ fn replay_archive() -> Result<(), Box<dyn std::error::Error>> {
         }
         let players:Vec<_>=f.players.iter().map(|(id,s)|serde_json::json!({
             "player":id,"hit":s.cooldown,"detail":s.cooldown.as_ref().map(|h|h.detail(false)),
-            "sideSkipped":f.players.values().any(|p|p.team==s.team && (p.disconnected || p.transferred)),
-            "scoreExceeded":f.excess(s).is_some(),"scoreCaveat":f.score_caveat(*id,s).map(|note|note.0)
+            "scoreExceeded":f.excess(s).is_some()
         })).collect();
         serde_json::to_writer(
             &mut output,
-            &serde_json::json!({"match":mid,"supported":supported,"players":players}),
+            &serde_json::json!({"match":mid,"supported":supported,"eligible":f.eligible_for_limits,"players":players}),
         )?;
         writeln!(output)?;
     }
