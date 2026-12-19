@@ -123,9 +123,9 @@ $game = 'C:\Program Files (x86)\Steam\steamapps\common\broken_arrow'
 node scripts/import-replay-tables.mjs <BA-Units 的 output 目录>                       # 单位与弹药表
 ```
 
-导出前确认游戏没有在运行。安装包内置 22 张地图。每张图的内容见[回放场景一致性实测](../validation/replay-scene-parity.md#地图资源包)。
+导出前确认游戏没有在运行。安装包内置 24 张地图。每张图的内容见[回放场景一致性实测](../validation/replay-scene-parity.md#地图资源包)。
 
-单独导出 22 张分层 SVG 时，在 Python 环境安装 `rasterio shapely pillow`，运行 `tools/replay-maps/export_svg.py --maps public/replay-maps --out .local/map-svg`。这些文件用于制图与编辑，回放按每像素 3 米直接采样地表分类。
+单独导出 24 张分层 SVG 时，在 Python 环境安装 `rasterio shapely pillow`，运行 `tools/replay-maps/export_svg.py --maps public/replay-maps --out .local/map-svg`。这些文件用于制图与编辑，回放按每像素 3 米直接采样地表分类。
 
 独立查看器 [BA-Briefing](https://github.com/JohnJinHM/BA-Briefing) 共用渲染器、地图和数据表。改动在 BAX 验证并提交后，从刚验证的 BAX 工作树运行以下 PowerShell 命令。将第二行的目录换成本机的 BA-Briefing 仓库路径。
 
@@ -178,7 +178,7 @@ npm --prefix "$briefingRepo" run sync -- "$verifiedBax"
 node scripts/import-unit-catalog.mjs C:/Projects/BA-Units
 ```
 
-BA-Units 的当前 `output` 提供 1.3.0（`97c654c`）。脚本从同一仓库的历史提交读取 1.1.0.2（`ed40c89`）、1.1.1.1（`dcfbca0`）、1.2.0.3（`00116fd`）和 1.2.2.1（`148a890`）。更新游戏版本时保留已有目录，按来源导出增加版本。可选的第二个路径指向 BA-DeckEditor 的缩略图目录，脚本会导入可用的本机改型图标。
+BA-Units 的当前 `output` 提供 1.5.0.1（`78375cc`）。脚本从同一仓库的历史提交读取 1.1.0.2（`ed40c89`）、1.1.1.1（`dcfbca0`）、1.2.0.3（`00116fd`）、1.2.2.1（`148a890`）和 1.3.0（`97c654c`）。更新游戏版本时保留已有目录，按来源导出增加版本。可选的第二个路径指向 BA-DeckEditor 的缩略图目录，脚本会导入可用的本机改型图标。
 
 ## 测试数据
 

@@ -33,7 +33,7 @@ test('uncatalogued quantities combine without merging free text or nearby varian
 });
 
 const { setLocale } = loadTs('../src/i18n/index.ts');
-const { options } = loadTs('../crates/bax-core/src/unit-catalog/1.3.0.json');
+const { options } = loadTs('../crates/bax-core/src/unit-catalog/1.5.0.1.json');
 const captions = (...ids) => ids.map(id => options[id][7]);
 
 for (const [unit, ids, name, count, slot] of [

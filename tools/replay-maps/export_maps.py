@@ -131,10 +131,10 @@ def run(args):
     bundles = streams / "aa" / "PC"
     missions = {json.loads((p / "meta.json").read_bytes())["sceneName"]: p
                 for p in (streams / "SharedMissions").glob("*_network")}
-    # These three sprites are referenced across bundles, including across DLC groups.
+    # These sprites are referenced across bundles, including across DLC groups.
     external = {}
-    atlas_names = {"CoalMountain", "Daugavpils", "KadagaMilitaryBase"}
-    for pattern in ("defaultlocalgroup_assets_*", "mapsettings_assets_mapsettingskadagamilitarybase_*"):
+    atlas_names = {"CoalMountain", "Daugavpils", "KadagaMilitaryBase", "NuclearLenin", "Tallinn Fortress"}
+    for pattern in ("defaultlocalgroup_assets_*", "mapsettings_assets_mapsettingskadagamilitarybase_*", "mapsettings_assets__*"):
         filename = next(bundles.glob(pattern + ".bundle"))
         env = UnityPy.load(str(filename))
         for obj in env.objects:

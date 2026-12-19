@@ -96,21 +96,22 @@ impl Variant {
         };
         // The forecast mount table is versioned independently. Only forward recorded
         // choices whose model and original caption agree with that exact table.
-        let air_option_ids =
-            match unit.class {
-                UnitClass::Jet | UnitClass::Helicopter => configuration.as_ref().map(|captions| {
-                    let catalog = unit_catalog::exact(Some("1.3.0")).expect("air forecast catalog");
-                    captions
-                        .iter()
-                        .map(|caption| {
-                            options.unwrap_or_default().iter().copied().find(|&id| {
-                                catalog.option_caption(model, id) == Some(caption.as_str())
-                            })
-                        })
-                        .collect()
-                }),
-                _ => None,
-            };
+        let air_option_ids = match unit.class {
+            UnitClass::Jet | UnitClass::Helicopter => configuration.as_ref().map(|captions| {
+                let catalog = unit_catalog::exact(Some("1.5.0.1")).expect("air forecast catalog");
+                captions
+                    .iter()
+                    .map(|caption| {
+                        options
+                            .unwrap_or_default()
+                            .iter()
+                            .copied()
+                            .find(|&id| catalog.option_caption(model, id) == Some(caption.as_str()))
+                    })
+                    .collect()
+            }),
+            _ => None,
+        };
         (
             key,
             Self {
@@ -281,7 +282,11 @@ mod tests {
             spawned_at: None,
             value: None,
         };
-        for (version, expected) in [("1.2.2.1", None), ("1.3.0", Some(1217))] {
+        for (version, expected) in [
+            ("1.2.2.1", None),
+            ("1.3.0", Some(1217)),
+            ("1.5.0.1", Some(1217)),
+        ] {
             let catalogs =
                 unit_catalog::LoadoutCatalogs::for_report(Some(version), std::iter::empty());
             let (_, variant) = Variant::from_deployment(&deployment, Some(version), &catalogs);

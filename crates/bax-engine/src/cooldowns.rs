@@ -1,4 +1,4 @@
-//! Per-copy deployment limits for the BA-Units 1.2.2.1 catalog.
+//! Per-copy deployment limits for the BA-Units 1.5.0.1 catalog.
 use bax_batrace::model::{MatchInfo, MatchPlayer, UnitInstance};
 use bax_core::PlayerId;
 use bax_core::report::LoadoutStats;
@@ -9,8 +9,8 @@ use std::sync::LazyLock;
 
 pub(crate) use bax_core::loadout::VERSION;
 use bax_core::loadout::{Airframe, CATALOG, Unit, loadout_values};
-// First locally observed 1.2.2.1 startup, Nov 17 at 02:31:26 UTC.
-pub(crate) const FIRST_OBSERVED: i64 = 1_794_882_686;
+// Earliest verified 1.5.0.1 ranked start (UTC, 2026-12-17 15:46:31).
+pub(crate) const FIRST_OBSERVED: i64 = 1_797_522_391;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct VersionWindow {
@@ -39,7 +39,7 @@ static FIELDABLE: LazyLock<BTreeSet<i64>> = LazyLock::new(|| {
         .collect()
 });
 
-// Ranked 1.2.2.1 GameConfig: PlanesRefundFloor and PlanesDeathRefundMultiplier.
+// Ranked 1.5.0.1 GameConfig: PlanesRefundFloor and PlanesDeathRefundMultiplier.
 const PLANE_RETURN_FLOOR: i64 = 60;
 const PLANE_DEATH_MULTIPLIER: f64 = 2.5;
 
@@ -278,7 +278,8 @@ mod tests {
         };
         let inside = report(Some(first), Some(last));
         assert!(window.matches(None, &inside));
-        assert!(!window.matches(Some("1.2.2"), &inside));
+        assert!(!window.matches(Some("1.2.2.1"), &inside));
+        assert!(VersionWindow::for_game(Some("1.3.0.1"), last).is_none());
         let earlier = report(Some(first - 60), Some(first - 1));
         assert!(window.matches(Some(VERSION), &earlier));
         for unconfirmed in [

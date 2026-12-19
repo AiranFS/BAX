@@ -65,3 +65,12 @@ test('the complete bank fits the shipping budget and its clip regions do not ove
     end = start + duration;
   }
 });
+
+test('shell smoke durations use the replay version, preserving earlier recordings', () => {
+  const shots = [132, 136, 73, 87, 192, 193, 414, 420, 68].map((ammo, i) => [i, 1, ammo, 0, 50, 0, 0]);
+  const durations = client => smokeEvents(prepareScene({ ...empty, client, shots }),
+    () => ({ duration: 1, to: { x: 50, z: 0 } })).map(c => c.duration);
+  assert.deepEqual(durations('1.5.0.1'), [30, 30, 40, 40, 40, 40, 40, 40, 60]);
+  assert.deepEqual(durations('1.3.0.1'), shots.map(() => 60));
+  assert.deepEqual(durations(''), shots.map(() => 60));
+});

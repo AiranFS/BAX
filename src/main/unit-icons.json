@@ -3443,11 +3443,44 @@
       "Brute"
     ]
   },
+  "712": {
+    "file": "DLC4_CRRC-Label.webp",
+    "names": [
+      "DLC4 CRRC Boat",
+      "Rubber Boat"
+    ]
+  },
   "713": {
     "file": "VIP-Label.webp",
     "names": [
       "ZOM VIP",
       "VIP"
+    ]
+  },
+  "718": {
+    "file": "US_OFFICER_EST-Label.webp",
+    "names": [
+      "ESTSOF Officer"
+    ]
+  },
+  "719": {
+    "file": "US_OFFICER_USMC-Label.webp",
+    "names": [
+      "USMC Officer"
+    ]
+  },
+  "756": {
+    "file": "US_TOMAHAWK_STRIKE-Label.webp",
+    "names": [
+      "DLC4 Tomahawk Spawner",
+      "Tomahawk Spawner"
+    ]
+  },
+  "760": {
+    "file": "OFFICER-Label.webp",
+    "names": [
+      "RU Officer NPP",
+      "Kommander"
     ]
   }
 }

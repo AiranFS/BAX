@@ -2,7 +2,7 @@ import { computed } from "vue";
 import { locale, tr, specializationName } from "../../i18n/vue";
 import { mapLabel } from "../../shared/format";
 import type { StudyFilter } from "../../shared/bindings/StudyFilter";
-import { specializations } from "../../../crates/bax-core/src/unit-catalog/1.3.0.json";
+import { specializations } from "../../../crates/bax-core/src/unit-catalog/1.5.0.1.json";
 import { localDay } from "./filters";
 
 const values = computed(() => new Intl.NumberFormat(locale.value, { maximumFractionDigits: 2 }));

@@ -8,7 +8,7 @@ from forecast_store import store_label
 root = Path(sys.argv[1])
 read = lambda name: json.loads((root / name).read_bytes())
 table = lambda name: read("tables/" + name + ".json")
-assert read("manifest.json")["game_version"] == "1.3.0"
+assert read("manifest.json")["game_version"] == "1.5.0.1"
 dest = Path(__file__).resolve().parents[1] / "src-tauri/src/air/forecast-catalog.json"
 units = table("Units")
 # Country evidence includes ground-only player-games in the probability denominator.

@@ -50,6 +50,21 @@ GLB 坐标为 `(Unity X, Unity Y, -Unity Z)`。模型覆盖静态地形与建筑
 
 22 张正式地图使用游戏中的道路、机场和桥面网格。导出工具将地表分类中缺少网格的路面轮廓补齐，再沿地形三角面切分并保存为 `roads.bin.gz`。回放仅在收到建筑摧毁记录（`00 54`）后将对应实例变暗，保留 60% 不透明度、原有高度和驻守判定。拖动时间轴会重新取样该状态。
 
+## 游戏 1.5.0.1（Steam build 27471703）
+
+新增地图的彩色小地图由 DLC 配置跨包引用，位于 `mapsettings_assets__*.bundle`。按配置中的资源包与路径编号解析。楼区地形修正须在打包后、道路网格切分前运行。24 张图共检测到 1,415 处屋顶相交，细分修正 9,322 个地形单元；按脚本 0.25 米阈值复查，剩余 0 处。重跑后的全部二进制和 JSON 内容与 BA-Briefing 一致。
+
+| 游戏地图编号 / 场景 | 建筑 / 大型地物 | 屋顶相交（前 → 后） | 细分单元 | 单位 / 击毁 | 开火 / 目标易手 |
+|---|---:|---:|---:|---:|---:|
+| 26 / NuclearLenin | 920 / 116 | 55 → 0 | 289 | 265 / 122 | 2,188 / 19 |
+| 30 / Tallinn Fortress | 5,857 / 148 | 102 → 0 | 632 | 455 / 252 | 5,181 / 16 |
+
+从 BATrace 云端回放检索各选一场公开的 1.5.0.1 排位比赛，核对官方摘要的公开状态与开放时间后下载。用 `bax replay-scene` 运行桌面应用共用的 Rust 解码器。两场的单位数和击毁数与回放模型的 `Details.Units` 和 `Details.UnitDeaths` 一致，全部单位都有位置轨迹。两图各 9 个目标区，所有易手事件均能匹配到目标。Chrome 加载 `dev/replay.html` 的实际对局模式，在 300 → 600 → 90 → 300 秒间跳转，返回时在场单位数量与首次一致。
+
+### 同版本参数核验
+
+活动 GameConfig（路径编号 54802）中的地面阵亡底数为 420、价格系数 1.5，飞机回收底数为 60、弹药指数 5、阵亡倍率 2.5；默认每分钟收入 300。核对 51 架固定翼飞机、挂载、弹药整备时间与 1.3.0 一致后，重建 1.5.0.1 的冷却与可用数量表。无本机版本记录的对局以本次样本中较早的已验证开战时间（2026-12-17 15:46:31 UTC）为窗口下界。
+
 ## 本机复现
 
 在 BAX 根目录运行。二维导出复用相邻 BA-Units 项目的任务数据读取函数。两个脚本只读取游戏安装，二进制资源保存在本机导出目录。
@@ -64,5 +79,6 @@ $python = '.local/replay-map-env/Scripts/python.exe'
 & $python tools/replay-maps/export_terrain.py --game $game --out .local/replay-maps
 & $python tools/replay-maps/export_buildings.py --game $game --out .local/replay-maps
 & $python tools/replay-maps/pack_maps.py --maps .local/replay-maps --out public/replay-maps
+& $python tools/replay-maps/export_building_ground.py --game $game --maps public/replay-maps
 & $python tools/replay-maps/export_roads.py --game $game --maps public/replay-maps
 ```

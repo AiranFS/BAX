@@ -13,7 +13,8 @@ const known = new Map([
   ['1.1.1.1', 'dcfbca0'],
   ['1.2.0.3', '00116fd'],
   ['1.2.2.1', '148a890'],
-  ['1.3.0', null],
+  ['1.3.0', '97c654c'],
+  ['1.5.0.1', null],
 ]);
 
 const iconDir = path.join(project, 'public/unit-icons');

@@ -57,12 +57,13 @@ impl<'de> Deserialize<'de> for UnitCountry {
     }
 }
 
-const SOURCES: [&str; 5] = [
+const SOURCES: [&str; 6] = [
     include_str!("unit-catalog/1.1.0.2.json"),
     include_str!("unit-catalog/1.1.1.1.json"),
     include_str!("unit-catalog/1.2.0.3.json"),
     include_str!("unit-catalog/1.2.2.1.json"),
     include_str!("unit-catalog/1.3.0.json"),
+    include_str!("unit-catalog/1.5.0.1.json"),
 ];
 
 static CATALOGS: LazyLock<[Catalog; SOURCES.len()]> =
@@ -324,7 +325,13 @@ mod tests {
 
     #[test]
     fn report_preserves_conversions_and_scopes_the_t72_suffix() {
-        for version in [None, Some("1.3.0.1"), Some("1.3.0"), Some("1.2.2.1")] {
+        for version in [
+            None,
+            Some("1.5.0.1"),
+            Some("1.3.0.1"),
+            Some("1.3.0"),
+            Some("1.2.2.1"),
+        ] {
             for armor in [3034, 3035] {
                 let kit = appearance(version, 615, &[armor, 3033]).expect("Object 787");
                 assert_eq!(

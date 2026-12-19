@@ -555,7 +555,15 @@ fn is_current_profile(snapshot: &Snapshot, id: u64) -> bool {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn warning_survives_settlement_but_not_a_new_match() {
-    let fx = Fixture::new().await;
+    let mut fx = Fixture::new().await;
+    // 缺少历史日志的战报必须处在已确认的当前版本窗口中。
+    let version = bax_core::loadout::VERSION;
+    let now = LogTime::parse_bracketed("[2026-12-18 18:55:00.000]")
+        .expect("测试时间")
+        .to_utc(UTC);
+    fx.clock = ManualClock::new(now);
+    let start = now.as_millis() / 1000 - 1800;
+    let append = |text: String| fx.append(&text.replace("2026-11-16", "2026-12-18"));
     fx.serve_profiles().await;
     let data = (101..=110)
         .map(|id| {
@@ -565,13 +573,13 @@ async fn warning_survives_settlement_but_not_a_new_match() {
                     "Id": id, "TeamId": i64::from(id > 105),
                     "TotalSpawnedUnitScore": if id == 101 { 7315 } else { 4000 },
                     "TotalRefundedUnitScore": 1150,
-                    "UnitData": {"a":{"Id":190,"SpawnTime":1700000001,"Cost":100}}
+                    "UnitData": {"a":{"Id":190,"SpawnTime":start + 1,"Cost":100}}
                 }),
             )
         })
         .collect::<serde_json::Map<_, _>>();
     let raw = serde_json::json!({"matchInfo":{
-        "StartTime":1700000000,"EndTime":1700000849,"TotalPlayTimeInSec":849,"Data":data
+        "StartTime":start,"EndTime":start + 849,"TotalPlayTimeInSec":849,"Data":data
     }});
     Store::open(&fx.store_path())
         .expect("打开测试数据库")
@@ -579,10 +587,15 @@ async fn warning_survives_settlement_but_not_a_new_match() {
             MatchId(10155539),
             &raw.to_string(),
             bax_store::ReportMeta::default(),
-            ts("18:50:00.000"),
+            Timestamp::from_secs(start + 900),
         )
         .expect("保存异常标签测试战报");
-    fx.append(&match_in_progress(9_000_001));
+    append(
+        rec(
+            "18:51:00.000",
+            &format!("Log: BrokenArrow startup info:\nVersion: {version}"),
+        ) + &match_in_progress(9_000_001).replace("v1.2.2.1", &format!("v{version}")),
+    );
     let engine = fx.start();
     let has_warning = |s: &Snapshot| {
         s.current
@@ -594,13 +607,13 @@ async fn warning_survives_settlement_but_not_a_new_match() {
             })
     };
     wait_for(&engine, "实时异常", has_warning).await;
-    fx.append(&match_ended(9_000_001, "18:55:30.000"));
+    append(match_ended(9_000_001, "18:55:30.000"));
     let ended = wait_for(&engine, "结算", |s| {
         s.current.as_ref().is_some_and(|m| m.phase == Phase::Ended)
     })
     .await;
     assert!(has_warning(&ended), "结算应保留本局的异常详情");
-    fx.append(&waiting_room(9_000_002, "18:56:00.000"));
+    append(waiting_room(9_000_002, "18:56:00.000"));
     let next = wait_for(&engine, "下一局", |s| {
         s.current
             .as_ref()

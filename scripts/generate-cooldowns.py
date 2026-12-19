@@ -7,7 +7,7 @@ from pathlib import Path
 
 root = Path(sys.argv[1])
 manifest = json.loads((root / "manifest.json").read_bytes())
-if manifest["game_version"] != "1.2.2.1":
+if manifest["game_version"] != "1.5.0.1":
     raise ValueError("Verify the cooldown formula and version window before updating")
 
 def table(name):

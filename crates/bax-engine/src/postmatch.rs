@@ -69,7 +69,9 @@ pub(crate) fn map_name(id: Option<i64>, logged: Option<String>) -> Option<String
         22 => "伊格纳利纳核电站",
         23 => "加里宁格勒",
         25 => "卡达加军事基地",
+        26 => "核动力列宁号",
         28 => "煤山",
+        30 => "塔林要塞",
         _ => return logged,
     };
     Some(name.to_owned())
@@ -385,6 +387,12 @@ pub(crate) fn load_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dlc4_map_names_match_the_replay_ids() {
+        assert_eq!(map_name(Some(26), None).as_deref(), Some("核动力列宁号"));
+        assert_eq!(map_name(Some(30), None).as_deref(), Some("塔林要塞"));
+    }
 
     const REPORT: &str = include_str!("../../../fixtures/batrace/match_report.json");
 

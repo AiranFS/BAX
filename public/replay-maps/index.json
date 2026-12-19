@@ -160,6 +160,16 @@
     "buildings": true
   },
   {
+    "scene": "NuclearLenin",
+    "slug": "nuclearlenin",
+    "size": [
+      9000.0,
+      9000.0
+    ],
+    "terrain": false,
+    "buildings": true
+  },
+  {
     "scene": "Oil refinery",
     "slug": "oil-refinery",
     "size": [
@@ -202,6 +212,16 @@
   {
     "scene": "Suwalki",
     "slug": "suwalki",
+    "size": [
+      9000.0,
+      9000.0
+    ],
+    "terrain": false,
+    "buildings": true
+  },
+  {
+    "scene": "Tallinn Fortress",
+    "slug": "tallinn-fortress",
     "size": [
       9000.0,
       9000.0

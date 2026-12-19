@@ -2,7 +2,7 @@
 
 ## Broken Arrow 单位图标
 
-空军预测的挂载剪影（`public/ui-icons/air/forecast-loadouts.png`）来自本地 BA-DeckEditor 的游戏武器及弹药 HUD 图标，权利归游戏原权利人所有。挂载分类表和图标索引由 BA-Units 的 1.3.0 数据离线生成。
+空军预测的挂载剪影（`public/ui-icons/air/forecast-loadouts.png`）来自本地 BA-DeckEditor 的游戏武器及弹药 HUD 图标，权利归游戏原权利人所有。挂载分类表和图标索引由 BA-Units 的 1.5.0.1 数据离线生成。
 
 `public/spec-icons/` 原样复制自本地 BA-DeckEditor 的专精图标；ID 与单位可用性映射来自 BA-Units 1.2.2.1 的 Specializations / SpecializationAvailabilities 表。图标权利归游戏原权利人，不属于 MIT 许可范围。
 
@@ -102,9 +102,9 @@ SOFTWARE.
 
 ## 回放单位与弹药表
 
-单位标签贴图和剪影图集（`src/replay/unit-label-assets/`）取自《Broken Arrow》1.3.0 的 GUI 资源包及 BA-DeckEditor 的单位剪影。血量和压制上限（`crates/bax-engine/src/replay_scene/status-limits.json`）取自 BA-Units 的游戏数据表。两项资源与 BA-Briefing 共用，权利归原权利人所有。
+单位标签贴图和剪影图集（`src/replay/unit-label-assets/`）取自《Broken Arrow》1.5.0.1 的 GUI 资源包及 BA-DeckEditor 的单位剪影。血量和压制上限（`crates/bax-engine/src/replay_scene/status-limits.json`）取自 BA-Units 的游戏数据表。两项资源与 BA-Briefing 共用，权利归原权利人所有。
 
-`crates/bax-engine/src/replay-tables.json` 由 BA-Units 的游戏 1.3.0 导出表（Units、Ammunitions）生成，更新命令为 `node scripts/import-replay-tables.mjs`。表里的英文名称与数值取自游戏数据，权利归原权利人所有。
+`crates/bax-engine/src/replay-tables.json` 由 BA-Units 的游戏 1.5.0.1 导出表（Units、Ammunitions）生成，更新命令为 `node scripts/import-replay-tables.mjs`。表里的英文名称与数值取自游戏数据，权利归原权利人所有。
 
 ## 战报改型目录
 

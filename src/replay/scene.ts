@@ -118,6 +118,7 @@ export interface SceneAmmo { name: string; kind: ProjectileKind; trajectory: num
 
 export interface ReplayScene {
   match: number;
+  client: string;
   map: string | null;
   mapName: string;
   duration: number;
@@ -173,7 +174,7 @@ export function prepareScene(file: SceneFile): ReplayScene {
     .map(([t, shooter, ammo, target, x, y, z]) => ({ t, shooter, ammo, target, point: x === undefined ? null : { x, y, z } }))
     .sort((a, b) => a.t - b.t);
   return {
-    match: file.match, map: file.map, mapName: file.mapName, duration: file.duration, players: file.players,
+    match: file.match, client: file.client, map: file.map, mapName: file.mapName, duration: file.duration, players: file.players,
     units, byId: new Map(units.map(u => [u.id, u])), missiles, shots,
     vehicleSmoke: file.vehicleSmoke ?? [],
     ammo: new Map(Object.entries(file.ammo).flatMap(([k, v]) => (v ? [[Number(k), v] as const] : []))),

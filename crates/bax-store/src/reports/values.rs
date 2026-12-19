@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-const CATALOG_VALUE_REVISION: &str = "reports.unitCatalog.1.3.0";
+const CATALOG_VALUE_REVISION: &str = "reports.unitCatalog.1.5.0.1";
 
 #[derive(Default)]
 struct Instance<'a> {
@@ -259,7 +259,7 @@ pub(crate) fn refresh_catalog_values(conn: &mut Connection) -> Result<()> {
     if !applied(&tx)? {
         let mut stmt = tx.prepare(
             "SELECT r.match_id,r.raw,m.game_version FROM matches m JOIN match_reports r ON r.match_id=m.id
-             WHERE m.game_version IN ('1.1.0.2','1.1.1.1','1.2.0.3','1.3.0')",
+             WHERE m.game_version IN ('1.1.0.2','1.1.1.1','1.2.0.3','1.3.0','1.5.0.1')",
         )?;
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
@@ -313,7 +313,7 @@ mod tests {
         let schema = store.schema_version()?;
         let raw =
             r#"{"matchInfo":{"Data":{"11":{"UnitData":{"a":{"Id":3,"OptionIds":[470,472]}}}}}}"#;
-        for (id, version) in [(1, "1.1.0.2"), (2, "1.3.1")] {
+        for (id, version) in [(1, "1.1.0.2"), (2, "1.3.1"), (3, "1.5.0.1")] {
             store.save_report(
                 MatchId(id),
                 raw,
@@ -337,6 +337,7 @@ mod tests {
             .collect();
         assert_eq!(prices[&MatchId(1)], Some(BTreeMap::from([(3, 85)])));
         assert_eq!(prices[&MatchId(2)], None);
+        assert_eq!(prices[&MatchId(3)], Some(BTreeMap::from([(3, 85)])));
         assert_eq!(store.setting::<bool>(CATALOG_VALUE_REVISION)?, Some(true));
         Ok(())
     }
