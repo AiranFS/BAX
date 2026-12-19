@@ -396,7 +396,8 @@ mod tests {
         let rect = at(-1200, 900, 320, 40);
         let area = at(-3440, 717, 3440, 1440);
         docks.drag_to_screen(dock(Menu), rect, "left".into(), area);
-        let loaded: Docks = serde_json::from_str(&serde_json::to_string(&docks).unwrap()).unwrap();
+        let saved = serde_json::to_string(&docks).expect("保存副屏位置");
+        let loaded: Docks = serde_json::from_str(&saved).expect("恢复副屏位置");
         let screen = |name: &str| (name == "left").then_some(area);
         assert_eq!(loaded.bounds_on(dock(Menu), 320, 40, (0, 0), screen), rect);
         assert_eq!(
