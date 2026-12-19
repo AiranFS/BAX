@@ -314,7 +314,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bax-app"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -343,7 +343,7 @@ dependencies = [
 
 [[package]]
 name = "bax-batrace"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "bax-core",
  "chrono",
@@ -359,7 +359,7 @@ dependencies = [
 
 [[package]]
 name = "bax-cli"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "bax-batrace",
@@ -377,7 +377,7 @@ dependencies = [
 
 [[package]]
 name = "bax-core"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -386,7 +386,7 @@ dependencies = [
 
 [[package]]
 name = "bax-engine"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "bax-batrace",
  "bax-core",
@@ -410,7 +410,7 @@ dependencies = [
 
 [[package]]
 name = "bax-gamelog"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "bax-core",
  "chrono",
@@ -422,7 +422,7 @@ dependencies = [
 
 [[package]]
 name = "bax-store"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "bax-core",
  "rusqlite",
