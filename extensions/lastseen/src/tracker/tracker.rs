@@ -124,6 +124,17 @@ impl MultiTargetTracker {
         before.saturating_sub(self.tracks.len())
     }
 
+    /// 评测在可见帧选取唯一已确认轨迹。此查询只读，不改变关联和追踪结果。
+    pub(crate) fn observed_id(&self, now: f64, x: f32, y: f32, radius: f32) -> Option<u64> {
+        let mut ids = self.tracks.values().filter(|track| {
+            track.state == TrackState::Active
+                && track.last_seen_ts == now
+                && (track.x - x).hypot(track.y - y) < radius
+        });
+        let id = ids.next()?.id;
+        ids.next().is_none().then_some(id)
+    }
+
     pub fn reset(&mut self) {
         self.tracks.clear();
         self.kf_to_current.clear();

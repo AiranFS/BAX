@@ -10,7 +10,8 @@ from onnx.reference import ReferenceEvaluator
 import torch
 from torch import nn
 
-from synth import COLORS, NEG, ROOT, LOCAL, dataset, split_icons
+from merge import merge
+from synth import COLORS, GROUPS, LOCAL, NEG, ROOT, dataset, split_icons
 
 
 def model():
@@ -27,74 +28,94 @@ def batches(x):
     return torch.from_numpy(x).to('cuda', dtype=torch.float32).div_(255)
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument('--out', type=Path, default=LOCAL / 'lastseen.onnx')
-    ap.add_argument('--metrics', type=Path, default=LOCAL / 'metrics.json')
-    ap.add_argument('--no-deploy', action='store_true')
-    args = ap.parse_args()
+def train_one(include_hud, out_path, metrics_path, ckpt_path):
     torch.manual_seed(8513)
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.allow_tf32 = False
-    gpu = torch.cuda.get_device_name()
-    print(gpu, torch.__version__)
+    gpu = torch.cuda.get_device_name(0)
+    print(gpu, torch.__version__, 'hud' if include_hud else 'base')
     train, test = split_icons()
-    x, y, _ = dataset(train, False)
-    print('train', x.shape, len(train))
-    x = batches(x)
-    y = torch.from_numpy(y).cuda()
-    net = model().cuda().train()
-    opt = torch.optim.AdamW(net.parameters(), lr=.003)
-    schedule = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=12)
+    x, y, _ = dataset(train, False, include_hud=include_hud)
+    net = model().cuda()
+    opt = torch.optim.AdamW(net.parameters(), lr=2.5e-3, weight_decay=1e-4)
+    schedule = torch.optim.lr_scheduler.CosineAnnealingLR(opt, 12)
+    loss_fn = nn.CrossEntropyLoss()
+    g = torch.Generator().manual_seed(8513)
     for epoch in range(12):
-        total = torch.zeros((), device='cuda')
-        for idx in torch.randperm(len(y), device='cuda').split(256):
+        net.train()
+        order = torch.randperm(len(y), generator=g).numpy()
+        total = 0.0
+        for start in range(0, len(y), 256):
+            idx = order[start:start+256]
             opt.zero_grad(set_to_none=True)
-            loss = nn.functional.cross_entropy(net(x[idx]), y[idx])
+            loss = loss_fn(net(batches(x[idx])), torch.from_numpy(y[idx]).cuda())
             loss.backward()
             opt.step()
             total += loss.detach()*len(idx)
         schedule.step()
-        print('epoch',epoch+1,'loss',float(total)/len(y))
-    torch.save(net.state_dict(), LOCAL / 'lastseen.pt')
+        print('epoch', epoch+1, 'loss', float(total)/len(y))
+    ckpt_path.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(net.state_dict(), ckpt_path)
     net.eval()
-    vx, vy, groups = dataset(test, True)
+    vx, vy, groups = dataset(test, True, include_hud=include_hud)
     with torch.inference_mode():
         output = torch.cat([net(batch) for batch in batches(vx).split(256)]).cpu().numpy()
     assert np.isfinite(output).all()
     pred = output.argmax(1)
-    counts = {name: np.bincount(pred[groups==g], minlength=3).tolist()
-              for g,name in enumerate(COLORS+NEG)}
-    print('validation',len(test),counts)
-    report = dict(gpu=gpu, torch=str(torch.__version__), icons=[len(train),len(test)],
-                  n_train=len(y), n_valid=len(vy), accuracy=float((pred==vy).mean()),
-                  predictions=counts, classes=['enemy','friendly','background'])
+    names = GROUPS if include_hud else (COLORS + NEG)
+    counts = {name: np.bincount(pred[groups == i], minlength=3).tolist()
+              for i, name in enumerate(names)}
+    print('validation', len(test), counts)
+    report = dict(gpu=gpu, torch=str(torch.__version__), variant='hud' if include_hud else 'base',
+                  icons=[len(train), len(test)], n_train=len(y), n_valid=len(vy),
+                  accuracy=float((pred == vy).mean()), predictions=counts,
+                  classes=['enemy', 'friendly', 'background'])
     net.cpu()
-    path = args.out
-    path.parent.mkdir(parents=True, exist_ok=True)
-    example = torch.from_numpy(vx[::240]).float()/255
-    torch.onnx.export(net, example[:2], str(path), opset_version=17, dynamo=False,
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if include_hud:
+        indices = np.concatenate((np.arange(0, 5040, 240), np.arange(5120, len(vy), 80)))
+    else:
+        indices = np.arange(0, len(vy), 240)
+    example = torch.from_numpy(vx[indices]).float()/255
+    torch.onnx.export(net, example[:2], str(out_path), opset_version=17, dynamo=False,
                       input_names=['rgb'], output_names=['logits'],
-                      dynamic_axes={'rgb':{0:'N'}, 'logits':{0:'N'}})
-    data = path.read_bytes()
+                      dynamic_axes={'rgb': {0: 'N'}, 'logits': {0: 'N'}})
+    data = out_path.read_bytes()
     assert len(data) < 500000
-    graph = onnx.load(str(path))
+    graph = onnx.load(str(out_path))
     onnx.checker.check_model(graph, full_check=True)
     ref = ReferenceEvaluator(graph)
     errors = {}
     for n in (1, 3, len(example)):
-        logits, = ref.run(None, {'rgb':example[:n].numpy()})
-        assert logits.shape == (n,3) and logits.dtype == np.float32
-        expected = output[::240][:n]
-        np.testing.assert_allclose(logits,expected,rtol=1e-4,atol=1e-4)
+        logits, = ref.run(None, {'rgb': example[:n].numpy()})
+        assert logits.shape == (n, 3) and logits.dtype == np.float32
+        expected = output[indices][:n]
+        np.testing.assert_allclose(logits, expected, rtol=1e-4, atol=1e-4)
         errors[n] = float(np.abs(logits-expected).max())
-    report.update(bytes=len(data),sha256=hashlib.sha256(data).hexdigest(),max_error=errors)
-    args.metrics.write_text(json.dumps(report,indent=2),encoding='utf8')
+    report.update(bytes=len(data), sha256=hashlib.sha256(data).hexdigest(), max_error=errors)
+    metrics_path.parent.mkdir(parents=True, exist_ok=True)
+    metrics_path.write_text(json.dumps(report, indent=2), encoding='utf8')
+    print('export', len(data), errors, report['accuracy'], report['sha256'])
+    return out_path
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--variant', choices=('base', 'hud', 'dual'), default='dual')
+    ap.add_argument('--out', type=Path, default=LOCAL / 'lastseen.onnx')
+    ap.add_argument('--metrics', type=Path, default=LOCAL / 'metrics.json')
+    ap.add_argument('--no-deploy', action='store_true')
+    args = ap.parse_args()
+    if args.variant == 'dual':
+        base_onnx = train_one(False, LOCAL / 'v1.onnx', LOCAL / 'v1.json', LOCAL / 'v1.pt')
+        hud_onnx = train_one(True, LOCAL / 'v2.onnx', LOCAL / 'v2.json', LOCAL / 'v2.pt')
+        merge(base_onnx, hud_onnx, args.out)
+    else:
+        train_one(args.variant == 'hud', args.out, args.metrics, LOCAL / f'{args.variant}.pt')
     if not args.no_deploy:
         target = ROOT / 'extensions/lastseen/models/lastseen.onnx'
-        target.parent.mkdir(parents=True,exist_ok=True)
-        target.write_bytes(data)
-    print('export',len(data),errors,report['accuracy'],report['sha256'])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(args.out.read_bytes())
 
 
 if __name__ == '__main__':

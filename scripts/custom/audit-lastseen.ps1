@@ -8,9 +8,12 @@ $words = @(
   'keybd_event', 'SetWindowDisplayAffinity', 'WDA_EXCLUDEFROMCAPTURE', 'graphicsCaptureWithoutBorder',
   'NtWriteVirtualMemory', 'ZwWriteVirtualMemory', 'CreateRemoteThreadEx', 'QueueUserAPC', 'NtCreateThreadEx'
 )
-$roots = @('extensions/lastseen', 'src-tauri/src/ext_lastseen.rs', 'src-tauri/Cargo.toml', 'Cargo.toml')
+Set-Location -LiteralPath (Resolve-Path (Join-Path $PSScriptRoot '../..'))
+$roots = @('extensions/lastseen', 'src-tauri/src/ext_lastseen.rs', 'src-tauri/src/app.rs',
+           'src-tauri/src/updater.rs', 'src-tauri/Cargo.toml', 'Cargo.toml')
 $files = @()
 foreach ($r in $roots) {
+  if (!(Test-Path -LiteralPath $r)) { throw "缺少审计目标 $r" }
   if (Test-Path -LiteralPath $r -PathType Leaf) { $files += Get-Item -LiteralPath $r }
   elseif (Test-Path -LiteralPath $r -PathType Container) {
     $files += Get-ChildItem -LiteralPath $r -Recurse -File | Where-Object { $_.Extension -eq '.rs' -or $_.Name -eq 'Cargo.toml' }
@@ -29,6 +32,8 @@ foreach ($f in $files) {
 }
 $result = [pscustomobject]@{
   scanned_files = $files.Count
+  files = @($files | ForEach-Object { [IO.Path]::GetRelativePath($PWD.Path, $_.FullName).Replace('\','/') } | Sort-Object)
+  tokens = $words
   token_count = $words.Count
   raw_hits = $hits.Count
   effective_hits = $hits.Count

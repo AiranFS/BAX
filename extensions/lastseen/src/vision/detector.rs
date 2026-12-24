@@ -202,7 +202,7 @@ impl EnemyBadgeDetector {
 
         let mut detections = nms_detections(all_candidates, bw as f32, bh as f32, scale, cfg);
         if let Some(model) = classifier {
-            model.filter(&mut detections, &gpu.roi_patches);
+            model.filter(&mut detections, &gpu.roi_patches, gpu.height);
         }
         detections
     }

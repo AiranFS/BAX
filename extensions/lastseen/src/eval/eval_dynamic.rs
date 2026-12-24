@@ -50,6 +50,9 @@ struct CameraScenarioReport {
     frames: usize,
     visible_frames: usize,
     detected_frames: usize,
+    target_id: Option<u64>,
+    missing_marker_frames: Vec<usize>,
+    extra_marker_frames: usize,
     model: String,
     batches: u64,
     trace: Vec<serde_json::Value>,
@@ -499,6 +502,9 @@ fn run_camera_scenario(
 
     let mut visible_frames = 0usize;
     let mut detected_frames = 0usize;
+    let mut target_id = None;
+    let mut missing_marker_frames = Vec::new();
+    let mut extra_marker_frames = 0;
     let mut trace = Vec::new();
     let mut comp_errs = Vec::new();
     let mut base_errs = Vec::new();
@@ -538,6 +544,9 @@ fn run_camera_scenario(
         motion_times.push(t_m.elapsed().as_secs_f32() * 1000.0);
 
         let markers = trk.update(&dets, &motion, None, vw, vh, cfg);
+        if unit_vis {
+            target_id = trk.observed_id(ts, tx, ty, 16.0);
+        }
 
         if is_blank {
             saw_offscreen = true;
@@ -547,12 +556,27 @@ fn run_camera_scenario(
             continue;
         }
 
-        if !unit_vis && !markers.is_empty() {
+        // 从两个可见帧确认的目标开始计分。列表按 ID 排序，首项可能是其他目标。
+        if !unit_vis {
+            let other_ids: Vec<_> = markers
+                .iter()
+                .map(|m| m.id)
+                .filter(|id| Some(*id) != target_id)
+                .collect();
+            extra_marker_frames += usize::from(!other_ids.is_empty());
+            let Some(marker) = markers.iter().find(|m| Some(m.id) == target_id) else {
+                // 固定序列最初两个遮挡帧为确认宽限期，之后逐帧检查连续性。
+                if idx >= 4 {
+                    missing_marker_frames.push(idx);
+                    trace.push(serde_json::json!({"frame":idx, "target":[tx,ty], "missing_id":target_id, "other_ids":other_ids}));
+                }
+                continue;
+            };
             if pinned_view_pos.is_none() {
-                pinned_view_pos = Some((markers[0].x, markers[0].y));
+                pinned_view_pos = Some((marker.x, marker.y));
             }
-            let err = (markers[0].x - tx).hypot(markers[0].y - ty);
-            trace.push(serde_json::json!({"frame":idx,"target":[tx,ty],"marker":[markers[0].x,markers[0].y],"marker_id":markers[0].id,"error":err,"motion":format!("{:?}",motion.method),"lost":motion.lost}));
+            let err = (marker.x - tx).hypot(marker.y - ty);
+            trace.push(serde_json::json!({"frame":idx,"target":[tx,ty],"marker":[marker.x,marker.y],"marker_id":marker.id,"other_ids":other_ids,"error":err,"motion":format!("{:?}",motion.method),"lost":motion.lost}));
             comp_errs.push(err);
             if let Some((px, py)) = pinned_view_pos {
                 base_errs.push((px - tx).hypot(py - ty));
@@ -581,7 +605,9 @@ fn run_camera_scenario(
     };
     let max_b = base_errs.iter().copied().fold(0.0f32, f32::max);
 
-    let passed = visible_frames >= 2
+    let passed = target_id.is_some()
+        && missing_marker_frames.is_empty()
+        && visible_frames >= 2
         && detected_frames == visible_frames
         && !comp_errs.is_empty()
         && mean_c < 8.0
@@ -597,6 +623,9 @@ fn run_camera_scenario(
         frames: poses.len(),
         visible_frames,
         detected_frames,
+        target_id,
+        missing_marker_frames,
+        extra_marker_frames,
         model: model.status.clone(),
         batches: model.batches,
         mean_compensated_err_px: mean_c,
