@@ -399,7 +399,7 @@ fn detect_band_in_patch(
     }
 
     // 半透明遮罩会压暗图标。仅从原槽位已有的像素扩展相邻轮廓，保留全色血条判定。
-    extend_shaded_icon(patch, &mut bmask, band_id, cfg);
+    extend_shaded_icon(patch, &mut bmask, band_id, cfg, scale);
     // 2. Connected-component proposals (dilated slightly to link unit icon parts inside a shield)
     let cc_props = detect_cc_proposals(&bmask, pw, ph, bw, bh, scale, patch.y);
     for (lx, ly) in cc_props {
@@ -798,7 +798,36 @@ fn detect_cc_proposals(
     props
 }
 
-fn extend_shaded_icon(patch: &PackedRoiPatch, mask: &mut [u8], band_id: u8, cfg: &AppConfig) {
+fn can_bridge_dark_gap(
+    patch: &PackedRoiPatch,
+    mask: &[u8],
+    w: usize,
+    x: usize,
+    y: usize,
+    xx: usize,
+    yy: usize,
+) -> bool {
+    let steps = x.abs_diff(xx).max(y.abs_diff(yy));
+    (1..steps).all(|k| {
+        let mx = (x * (steps - k) + xx * k + steps / 2) / steps;
+        let my = (y * (steps - k) + yy * k + steps / 2) / steps;
+        let mid = my * w + mx;
+        let word = patch.data[mid];
+        mask[mid] != 0
+            || (unpack_is_allowed_3d(word)
+                && !unpack_is_friendly(word)
+                && unpack_warm_band(word) == 0
+                && unpack_v(word) <= 48)
+    })
+}
+
+fn extend_shaded_icon(
+    patch: &PackedRoiPatch,
+    mask: &mut [u8],
+    band_id: u8,
+    cfg: &AppConfig,
+    scale: f32,
+) {
     let w = patch.w as usize;
     let h = patch.h as usize;
     let target = cfg.slots[band_id as usize + 5];
@@ -807,6 +836,7 @@ fn extend_shaded_icon(patch: &PackedRoiPatch, mask: &mut [u8], band_id: u8, cfg:
         return;
     }
     // 只传播到饱和度高，亮度降低且色度与配置色近似的未分类像素。
+    let radius = if scale >= 1.0 { 3usize } else { 2usize };
     let mut stack = Vec::new();
     for (i, &word) in patch.data.iter().enumerate() {
         if mask[i] != 0
@@ -830,12 +860,15 @@ fn extend_shaded_icon(patch: &PackedRoiPatch, mask: &mut [u8], band_id: u8, cfg:
         mask[i] = 2;
         let x = i % w;
         let y = i / w;
-        if (y.saturating_sub(1)..=(y + 1).min(h - 1))
-            .any(|v| mask[v * w + x.saturating_sub(1)..v * w + (x + 2).min(w)].contains(&1))
-        {
+        // 种子像素和被遮暗的剪影也可能隔着极窄的暗色间隙；起点与传播都须校验中间像素。
+        if (y.saturating_sub(radius)..=(y + radius).min(h - 1)).any(|v| {
+            (x.saturating_sub(radius)..=(x + radius).min(w - 1))
+                .any(|u| mask[v * w + u] == 1 && can_bridge_dark_gap(patch, mask, w, x, y, u, v))
+        }) {
             stack.push(i);
         }
     }
+    // 同一剪影可能被半透明界面分成两段。仅跨过极窄的暗色空隙，空隙本身始终不计入面积。
     while let Some(i) = stack.pop() {
         if mask[i] != 2 {
             continue;
@@ -843,10 +876,10 @@ fn extend_shaded_icon(patch: &PackedRoiPatch, mask: &mut [u8], band_id: u8, cfg:
         mask[i] = 1;
         let x = i % w;
         let y = i / w;
-        for yy in y.saturating_sub(1)..=(y + 1).min(h - 1) {
-            for xx in x.saturating_sub(1)..=(x + 1).min(w) {
+        for yy in y.saturating_sub(radius)..=(y + radius).min(h - 1) {
+            for xx in x.saturating_sub(radius)..=(x + radius).min(w - 1) {
                 let j = yy * w + xx;
-                if mask[j] == 2 {
+                if mask[j] == 2 && can_bridge_dark_gap(patch, mask, w, x, y, xx, yy) {
                     stack.push(j);
                 }
             }
@@ -1280,6 +1313,41 @@ fn shade_extension_requires_connected_same_color_seed() {
         data: vec![word(color, 5), shade, shade, friend, shade],
     };
     let mut mask = [1, 0, 0, 0, 0];
-    extend_shaded_icon(&patch, &mut mask, 5, &cfg);
+    extend_shaded_icon(&patch, &mut mask, 5, &cfg, 1.0);
     assert_eq!(mask, [1, 1, 1, 0, 0]);
+}
+#[test]
+fn shaded_icon_bridges_narrow_dark_ui_gap_but_not_enemy_or_friend_pixels() {
+    let cfg = AppConfig::default();
+    let color = cfg.slots[10];
+    let word = |[r, g, b]: [u8; 3], flags: u8| u32::from_le_bytes([32 | flags, r, g, b]);
+    let shade = word(color.map(|c| c / 2), 0);
+    let dark = word([16, 16, 16], 0);
+    let friend = word(cfg.slots[3], 8);
+    let other_enemy = word(cfg.slots[6], 1);
+    let patch = |mid| PackedRoiPatch {
+        x: 0,
+        y: 0,
+        w: 6,
+        h: 1,
+        data: vec![word(color, 5), shade, mid, dark, shade, shade],
+    };
+    let mut bridged = [1, 0, 0, 0, 0, 0];
+    extend_shaded_icon(&patch(dark), &mut bridged, 5, &cfg, 1.0);
+    assert_eq!(bridged, [1, 1, 0, 0, 1, 1]);
+    for blocker in [friend, other_enemy] {
+        let mut blocked = [1, 0, 0, 0, 0, 0];
+        extend_shaded_icon(&patch(blocker), &mut blocked, 5, &cfg, 1.0);
+        assert_eq!(blocked, [1, 1, 0, 0, 0, 0]);
+        let seed_patch = PackedRoiPatch {
+            x: 0,
+            y: 0,
+            w: 4,
+            h: 1,
+            data: vec![word(color, 5), blocker, dark, shade],
+        };
+        let mut seed_blocked = [1, 0, 0, 0];
+        extend_shaded_icon(&seed_patch, &mut seed_blocked, 5, &cfg, 1.0);
+        assert_eq!(seed_blocked, [1, 0, 0, 0]);
+    }
 }
