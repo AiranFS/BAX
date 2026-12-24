@@ -154,40 +154,6 @@ class Synth:
         else:
             assert kind == 'terrain'
 
-    def hud(self, image, w, mode):
-        """合成覆盖层，正负样本共享。随机地图纹理代替头像。"""
-        r = self.r
-        d = ImageDraw.Draw(image)
-        if mode in (0,1):
-            gap = r.randint(7,19)
-            mid = r.randint(54,74) if mode == 0 else r.choice([25,103])
-            bottom = r.randint(74,89) if mode == 0 else r.randint(40,57)
-            side = round(.74*w)
-            for left in (mid-gap//2-side,mid+gap//2):
-                face = r.choice(self.maps).crop((20,20,20+side,20+side))
-                face = Image.blend(face,Image.new('RGB',face.size,r.choice(['#611600','#131316','#362914'])),.55)
-                image.paste(face,(left,bottom-side))
-                d.rectangle((left,bottom-side,left+side,bottom),outline='white',width=2)
-                d.text((left+side-15,bottom-14),'AI','#cccccc')
-        else:
-            top = r.randint(25,44)
-            if mode == 2:
-                for i in range(5):
-                    a = i*25+r.randrange(4)
-                    c = r.choice(['#2388cd','#da3c30','#dae9da'])
-                    if i < 2:
-                        d.rectangle((a,top,a+16,top+16),c)
-                    else:
-                        d.ellipse((a,top,a+16,top+16),c)
-            else:
-                port = r.choice(['#21548b','#772623','#434a4d'])
-                image.paste(port,(0,top-9,128,top+15),Image.new('L',(128,24),165))
-                d.text((r.randint(36,78),top-8),str(r.randrange(1000)),'#eeeeee',font_size=17)
-            a = r.randint(8,72)
-            b = r.choice([top-7,top+32])
-            d.polygon([(a,b),(a+20,b-6),(a+21,b+5),(a+9,b+5),(a+13,b+14)],'#ffd500')
-            d.text((a+24,b-5),'+1','#00eb81',font_size=13)
-
     def sample(self, group):
         r = self.r
         bg = r.choice(self.maps)
@@ -197,23 +163,14 @@ class Synth:
         w = r.randint(43,97)
         h = round(w*44/56)
         x,y = 64-w//2,56-h//2
-        hud = group >= 11+len(NEG)
-        if hud:
-            mode = (group-11-len(NEG)) % 4
-            group = (group-11-len(NEG)) // 4
-            if mode == 0:
-                y += r.randint(-9,8)
         if group < 11:
             if r.random() < .22:
                 self.badge(image,x+r.choice([-1,1])*r.randint(8,55),y+r.randint(-32,32),w,r.randrange(11))
             self.badge(image,x,y,w,group)
             label = int(group < 6)
         else:
-            if not hud:
-                self.negative(image, NEG[group-11])
+            self.negative(image, NEG[group-11])
             label = 2
-        if hud:
-            self.hud(image,w,mode)
         if r.random() < .25:
             fog = Image.new('L',image.size)
             ImageDraw.Draw(fog).ellipse((a%64-10,b%56-15,110,93),r.randint(35,145))
@@ -226,15 +183,9 @@ class Synth:
         return patch(image,(x+dx,y+dy,x+w+dx,y+h+dy)), label
 
 
-GROUPS = COLORS + NEG + [f'{slot}_{mode}' for slot in COLORS+['empty']
-                         for mode in ('gap','side','points','score')]
-
-
 def dataset(icons, test):
     gen = Synth(icons,test)
     groups = np.repeat(np.arange(len(COLORS)+len(NEG)), 240 if test else 1600)
-    extra = np.arange(len(COLORS)+len(NEG),len(GROUPS))
-    groups = np.concatenate((groups,np.repeat(extra,80 if test else 600)))
     images = np.empty((len(groups),3,48,48),np.uint8)
     labels = np.empty(len(groups),np.int64)
     for i,g in enumerate(groups):

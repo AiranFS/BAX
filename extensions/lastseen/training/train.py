@@ -10,7 +10,7 @@ from onnx.reference import ReferenceEvaluator
 import torch
 from torch import nn
 
-from synth import GROUPS, ROOT, LOCAL, dataset, split_icons
+from synth import COLORS, NEG, ROOT, LOCAL, dataset, split_icons
 
 
 def model():
@@ -64,7 +64,7 @@ def main():
     assert np.isfinite(output).all()
     pred = output.argmax(1)
     counts = {name: np.bincount(pred[groups==g], minlength=3).tolist()
-              for g,name in enumerate(GROUPS)}
+              for g,name in enumerate(COLORS+NEG)}
     print('validation',len(test),counts)
     report = dict(gpu=gpu, torch=str(torch.__version__), icons=[len(train),len(test)],
                   n_train=len(y), n_valid=len(vy), accuracy=float((pred==vy).mean()),
@@ -72,8 +72,7 @@ def main():
     net.cpu()
     path = args.out
     path.parent.mkdir(parents=True, exist_ok=True)
-    indices = np.concatenate((np.arange(0,5040,240), np.arange(5120,len(vy),80)))
-    example = torch.from_numpy(vx[indices]).float()/255
+    example = torch.from_numpy(vx[::240]).float()/255
     torch.onnx.export(net, example[:2], str(path), opset_version=17, dynamo=False,
                       input_names=['rgb'], output_names=['logits'],
                       dynamic_axes={'rgb':{0:'N'}, 'logits':{0:'N'}})
@@ -86,7 +85,7 @@ def main():
     for n in (1, 3, len(example)):
         logits, = ref.run(None, {'rgb':example[:n].numpy()})
         assert logits.shape == (n,3) and logits.dtype == np.float32
-        expected = output[indices][:n]
+        expected = output[::240][:n]
         np.testing.assert_allclose(logits,expected,rtol=1e-4,atol=1e-4)
         errors[n] = float(np.abs(logits-expected).max())
     report.update(bytes=len(data),sha256=hashlib.sha256(data).hexdigest(),max_error=errors)
