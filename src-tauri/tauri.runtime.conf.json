@@ -1,0 +1,12 @@
+{
+  "bundle": {
+    "resources": {
+      "../extensions/lastseen/models/lastseen.onnx": "models/lastseen.onnx",
+      "../.local/runtime/onnxruntime.dll": "onnxruntime.dll",
+      "../.local/runtime/DirectML.dll": "DirectML.dll",
+      "../.local/runtime/onnxruntime_providers_shared.dll": "onnxruntime_providers_shared.dll",
+      "../.local/runtime/ONNXRUNTIME-LICENSE.txt": "ONNXRUNTIME-LICENSE.txt",
+      "../.local/runtime/ONNXRUNTIME-ThirdPartyNotices.txt": "ONNXRUNTIME-ThirdPartyNotices.txt"
+    }
+  }
+}

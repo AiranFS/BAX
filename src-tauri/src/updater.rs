@@ -534,7 +534,7 @@ pub fn open_releases(window: Window) -> Result<(), String> {
         std::process::Command::new("rundll32.exe")
             .args([
                 "url.dll,FileProtocolHandler",
-                "https://github.com/JohnJinHM/BAX/releases",
+                "https://github.com/AiranFS/BAX/releases",
             ])
             .creation_flags(0x08000000)
             .spawn()

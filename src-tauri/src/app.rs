@@ -14,6 +14,9 @@ use tokio::sync::watch;
 
 use crate::{commands, hotkeys, overlay, placement, tray};
 
+#[path = "ext_lastseen.rs"]
+mod ext_lastseen;
+
 /// 快照事件：载荷是完整的 [`Snapshot`]。
 pub const SNAPSHOT_EVENT: &str = "bax://snapshot";
 /// 外壳状态事件：载荷是 [`AppStatus`]。
@@ -218,6 +221,8 @@ pub fn run() {
             commands::get_air_status,
             crate::air::lineup::set_air_lineup,
             commands::get_overlay_cover,
+            ext_lastseen::lastseen_status,
+            ext_lastseen::lastseen_control,
         ])
         .setup(move |app| {
             let data_dir = data_dir.ok_or("无法确定数据目录")?;
@@ -304,6 +309,7 @@ pub fn run() {
             tray::create(handle)
                 .inspect_err(|err| tracing::error!(error = ?err, "创建托盘失败"))?;
             hotkeys::apply(handle, &ui);
+            ext_lastseen::install(handle, snapshots.clone());
             forward_snapshots(handle.clone(), snapshots);
             // Capture pause: no WGC session or scoreboard poller in ordinary builds.
             if crate::battle::WINDOW_CAPTURE_AVAILABLE {
@@ -334,6 +340,7 @@ pub fn run() {
             }
         }
         RunEvent::Exit => {
+            ext_lastseen::shutdown(app);
             tracing::info!("BAX 退出");
             diag.flush();
         }

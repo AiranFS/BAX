@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { tr } from "../i18n/vue";
+import { locale, tr } from "../i18n/vue";
 import { computed, defineAsyncComponent, nextTick, ref } from "vue";
 
 import { useAppStatus, useSnapshot } from "../shared/engine";
@@ -34,7 +34,8 @@ async function openUpdate() {
   await settings.value?.showUpdate();
 }
 const CareerPanel = defineAsyncComponent(() => import("./CareerPanel.vue"));
-const panels = { match: MatchPanel, career: CareerPanel, history: HistoryPanel, replay: ReplayPanel, players: PlayersPanel, reminders: RemindersPanel };
+const LastSeenTab = defineAsyncComponent(() => import("./custom/LastSeenTab.vue"));
+const panels = { lastseen: LastSeenTab, match: MatchPanel, career: CareerPanel, history: HistoryPanel, replay: ReplayPanel, players: PlayersPanel, reminders: RemindersPanel };
 /** 导航与刊头上的页名；英文代号只在皮肤打开刊头时显示 */
 const pages: Record<Tab, { title: string; code: string }> = {
   match: { get title() { return tr("当前对局"); }, code: "LIVE MATCH" },
@@ -43,6 +44,7 @@ const pages: Record<Tab, { title: string; code: string }> = {
   replay: { get title() { return tr("对局回放"); }, code: "REPLAY" },
   players: { get title() { return tr("玩家"); }, code: "PLAYER FILES" },
   reminders: { get title() { return tr("提醒与计时"); }, code: "TIMERS" },
+  lastseen: { get title() { return locale.value === "en" ? "Last seen" : "最后目击"; }, code: "LAST SEEN" },
   settings: { get title() { return tr("设置"); }, code: "CONFIGURATION" },
 };
 const pageNumber = computed(() => String(tabs.indexOf(tab.value) + 1).padStart(2, "0"));

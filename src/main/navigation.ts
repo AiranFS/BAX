@@ -5,8 +5,8 @@ import type { StudyFilter } from "../shared/bindings/StudyFilter";
 import { activeFilters } from "./study/filters";
 import type { Team } from "../shared/bindings/Team";
 
-export type Tab = "match" | "career" | "history" | "replay" | "players" | "reminders" | "settings";
-export const tabs: Tab[] = ["match", "career", "history", "replay", "players", "reminders", "settings"];
+export type Tab = "match" | "career" | "history" | "replay" | "players" | "reminders" | "lastseen" | "settings";
+export const tabs: Tab[] = ["match", "career", "history", "replay", "players", "reminders", "lastseen", "settings"];
 type Source = "local" | "batrace";
 type PlayerScope = { id: number; name: string };
 type Preview = { id: number; map: string | null };

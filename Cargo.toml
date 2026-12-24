@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 # tools/replay-maps 是 Python 脚本，不是 Rust 成员
-members = ["crates/*", "tools/bax-cli", "src-tauri"]
+members = ["crates/*", "tools/bax-cli", "src-tauri", "extensions/lastseen"]
 
 [workspace.package]
 version = "1.0.1"

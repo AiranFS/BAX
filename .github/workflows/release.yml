@@ -1,38 +1,104 @@
 name: Signed Windows release
 on:
-  push:
-    tags: ['v*']
+  workflow_call:
+    inputs:
+      sha:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        required: false
   workflow_dispatch:
-permissions:
-  contents: read
+
+permissions: {}
 concurrency:
-  group: release-${{ github.ref }}
+  group: signed-custom-release
   cancel-in-progress: false
+
 jobs:
-  build:
-    runs-on: windows-2022
+  plan:
+    if: github.repository == 'AiranFS/BAX' && github.ref == 'refs/heads/custom/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.check.outputs.publish }}
+      custom_key: ${{ steps.check.outputs.custom_key }}
+      sha: ${{ steps.check.outputs.sha }}
+      version: ${{ steps.check.outputs.version }}
+      previous: ${{ steps.check.outputs.previous }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          node-version: '22'
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: '1.88.0'
-          components: clippy, rustfmt
-      - name: Verify version and signing configuration
+          ref: ${{ inputs.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check tag ownership and prior releases
+        id: check
         shell: pwsh
         env:
-          SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          SHA: ${{ inputs.sha || github.sha }}
         run: |
-          if (-not $env:SIGNING_KEY) { throw 'Missing TAURI_SIGNING_PRIVATE_KEY repository secret' }
-          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          if ($env:GITHUB_REF -ne "refs/tags/v$version") { throw 'Run release workflow on the matching version tag' }
-          if ((Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version -ne $version) { throw 'Tauri version mismatch' }
-          $metadata = cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
-          if ($metadata.packages | Where-Object version -ne $version) { throw 'Cargo version mismatch' }
-      - run: npm ci --no-audit --no-fund
-      - name: Validate
+          $path = Join-Path $env:RUNNER_TEMP 'releases.json'
+          gh api --paginate --slurp "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" > $path
+          if ($LASTEXITCODE) { throw 'Release 查询失败' }
+          $plan = ./scripts/custom/release-plan.ps1 -Releases $path -Version $env:VERSION -Sha $env:SHA
+          "publish=$($plan.Publish.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          "version=$($plan.Version)" >> $env:GITHUB_OUTPUT
+          "sha=$($plan.Sha)" >> $env:GITHUB_OUTPUT
+          "previous=$($plan.Previous)" >> $env:GITHUB_OUTPUT
+          $config = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          $pub = $config.plugins.updater.pubkey.Trim()
+          $custom = $pub -cne 'dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDgyM0NCNTlBRTE0NDA0RUQKUldUdEJFVGhtclU4Z3BJNm9UUXgzb1pBeUpkd1pLb1RvQmVRd2RQeHdVK3ZrLy8zejY2UVFpVXoK'
+          if ($custom) {
+            $keyText = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($pub))
+            if ($keyText -cnotmatch '(?m)^untrusted comment: [^\n]+\nRW[A-Za-z0-9+/]{54}\s*\z') { throw '定制更新公钥格式错误' }
+          } else {
+            Write-Output '::warning::上游公钥仍在使用，本轮仅校验与构建。'
+            '尚未配置独立公钥，跳过签名、验签和正式发布。' >> $env:GITHUB_STEP_SUMMARY
+          }
+          "custom_key=$($custom.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: windows-2022
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      FROM: ${{ needs.plan.outputs.previous }}
+      CARGO_TARGET_DIR: ${{ github.workspace }}\target
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: Install toolchain and verified runtime
+        shell: pwsh
+        run: |
+          # 与上游统一使用 Rust 1.88.0。1.100 的 Clippy 对 deck.rs、hud.rs、model.rs 新增 5 条诊断，保留 -D warnings。
+          rustup toolchain install 1.88.0 --profile minimal --component clippy,rustfmt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup override set 1.88.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scripts/prepare-lastseen.ps1
+          $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          if ($LASTEXITCODE -or !$metadata.packages -or ($metadata.packages | Where-Object version -ne $env:VERSION)) { throw 'Cargo version mismatch' }
+          npm ci --no-audit --no-fund
+      - name: Validate workspace and client
         shell: pwsh
         run: |
           cargo fmt --all --check
@@ -41,80 +107,215 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo clippy --workspace --all-targets --locked --features bax-app/installed-updater -- -D warnings
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          npm run test:ui
+          # 同时验证 Fork 地址和原项目 fixture 约定的默认仓库。
+          node --test scripts/custom/*.test.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $repository = $env:GITHUB_REPOSITORY
+          try {
+            Remove-Item Env:GITHUB_REPOSITORY
+            npm run test:ui
+          } finally { $env:GITHUB_REPOSITORY = $repository }
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm run build
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Build signed installer
+          cargo build --locked -p bax-app --example verify-update --example verify-delta
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Build unsigned full installer, uncompressed delta target and portable ZIP
         shell: pwsh
+        run: |
+          $name = "BAX_$($env:VERSION)_x64-setup.exe"
+          $zip = "BAX_$($env:VERSION)_x64-portable.zip"
+          New-Item -Type Directory stage/full, stage/checks | Out-Null
+          Copy-Item target/debug/examples/verify-update.exe,target/debug/examples/verify-delta.exe stage/checks
+          node node_modules/@tauri-apps/cli/tauri.js build --ci --bundles nsis --features installed-updater --config src-tauri/tauri.runtime.conf.json -- --no-default-features --locked
+          if ($LASTEXITCODE -or !(Test-Path target/release/bax-game-watch.exe) -or !(Test-Path target/release/bax-app.exe)) { throw '安装版构建失败' }
+          Copy-Item -LiteralPath "target/release/bundle/nsis/$name" stage/full
+          if ($env:FROM) {
+            $config = Get-Content src-tauri/tauri.delta.conf.json -Raw | ConvertFrom-Json
+            $config.bundle.createUpdaterArtifacts = $false
+            $conf = Join-Path $env:RUNNER_TEMP 'delta.json'
+            $config | ConvertTo-Json -Depth 20 | Set-Content $conf
+            node node_modules/@tauri-apps/cli/tauri.js bundle --ci --bundles nsis --features installed-updater --config src-tauri/tauri.runtime.conf.json --config $conf
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            New-Item -Type Directory stage/raw | Out-Null
+            Copy-Item -LiteralPath "target/release/bundle/nsis/$name" stage/raw
+          }
+          ./scripts/build.ps1 -Mode Portable -SkipNpmInstall
+          ./scripts/custom/portable-resources.ps1 -Version $env:VERSION -Zip "target/release/bundle/portable/$zip"
+          Copy-Item -LiteralPath "target/release/bundle/portable/$zip" stage/full
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        id: upload
+        with:
+          name: unsigned-${{ github.run_attempt }}
+          path: stage/
+          if-no-files-found: error
+          retention-days: 2
+          compression-level: 0
+
+  sign:
+    needs: [plan, build]
+    if: needs.plan.outputs.custom_key == 'true'
+    permissions: {}
+    runs-on: ubuntu-latest
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      # 固定 tarball 的 SHA512 来自已审核的 2.11.5 lock；此作业不检出应用代码。
+      - name: Verify standalone signer before extraction
+        shell: bash
+        run: |
+          install_cli() {
+            local name="$1" expected="$2" folder="node_modules/@tauri-apps/$1"
+            mkdir -p "$folder"
+            curl -fsSL --retry 3 "https://registry.npmjs.org/@tauri-apps/$name/-/$name-2.11.5.tgz" -o "$name.tgz"
+            test "$(openssl dgst -sha512 -binary "$name.tgz" | openssl base64 -A)" = "$expected"
+            tar -xzf "$name.tgz" --strip-components=1 -C "$folder"
+          }
+          install_cli cli 'YbeJ6tctNoo40purO4u3Eeo3RVqmsjJr0NoKQRu+4pvO4gMLzkjta7x0k96SxSLmx+rQ+8um1ThOlw+HLpgFug=='
+          install_cli cli-linux-x64-gnu 'Xz1s87gFjZJZMQKAhLa77YeiCJM6yVog3f9OxDgVd/KxDIoB1dA5V2xOnMM+SRkOGk9juwIBqesVAjV0kUB0DA=='
+          node node_modules/@tauri-apps/cli/tauri.js signer sign --help | grep -F -- '--app-version'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: incoming
+      - name: Copy only regular installer files to a clean directory
+        shell: bash
         env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          FROM: ${{ needs.plan.outputs.previous }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          name="BAX_${VERSION}_x64-setup.exe"
+          mkdir -p signing/full signing/raw
+          cp -- "incoming/full/$name" signing/full/
+          if [[ -n "$FROM" ]]; then cp -- "incoming/raw/$name" signing/raw/; fi
+      - name: Sign version-bound installers
+        shell: bash
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: ./scripts/build.ps1 -Mode Installer -SignUpdate -SkipNpmInstall
-      - name: Fetch previous stable installer for optional delta
-        id: baseline
+        run: |
+          test -n "$TAURI_SIGNING_PRIVATE_KEY"
+          for file in signing/*/*.exe; do
+            if ! node node_modules/@tauri-apps/cli/tauri.js signer sign --app-version "$VERSION" "$file" >/dev/null 2>&1; then
+              echo "Signing failed for $file" >&2
+              exit 1
+            fi
+            test -s "$file.sig"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: upload
+        with:
+          name: signatures-${{ github.run_attempt }}
+          path: signing/**/*.sig
+          if-no-files-found: error
+          retention-days: 2
+
+  verify:
+    needs: [plan, build, sign]
+    permissions:
+      contents: read
+    runs-on: windows-2022
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      FROM: ${{ needs.plan.outputs.previous }}
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }},${{ needs.sign.outputs.artifact }}
+          path: stage
+          merge-multiple: true
+      - name: Fetch previous custom installer and signature
+        if: needs.plan.outputs.previous != ''
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $previous = gh release view --repo "$env:GITHUB_REPOSITORY" --json tagName --jq .tagName
-          if ($LASTEXITCODE -or $previous -notmatch '^v(\d+\.\d+\.\d+)$') { Write-Warning 'No stable base; full update only'; exit 0 }
-          $from = $Matches[1]
-          if ([version]$from -ge [version]($env:GITHUB_REF_NAME.TrimStart('v'))) { exit 0 }
-          $name = "BAX_${from}_x64-setup.exe"
-          gh release download $previous --repo "$env:GITHUB_REPOSITORY" --pattern $name --dir previous
-          if ($LASTEXITCODE) { Write-Warning 'Base unavailable; full update only'; exit 0 }
-          "installer=previous/$name" >> $env:GITHUB_OUTPUT
-      - name: Build optional signed delta target
-        if: steps.baseline.outputs.installer != ''
-        shell: pwsh
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          BASE_INSTALLER: ${{ steps.baseline.outputs.installer }}
-        run: ./scripts/build-delta.ps1 -PreviousInstaller $env:BASE_INSTALLER
-      - name: Build portable package
-        shell: pwsh
-        run: ./scripts/build.ps1 -Mode Portable -SkipNpmInstall
-      - name: Verify installer against embedded public key
+          $name = "BAX_$($env:FROM)_x64-setup.exe"
+          gh release download "custom-v$env:FROM" --repo $env:GITHUB_REPOSITORY --pattern $name --pattern "$name.sig" --dir previous
+          if ($LASTEXITCODE) { Write-Warning '历史安装包缺失，仅发布完整包'; exit 0 }
+      - name: Verify with this build's public key and client delta decoder
         shell: pwsh
         run: |
-          $files = @(Get-ChildItem "target/release/bundle/nsis/BAX_*.exe" | ForEach-Object FullName)
-          if ($files.Count -ne 1) { throw 'Expected one installer' }
-          cargo run --locked -p bax-app --example verify-update -- @files
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@v4
+          $name = "BAX_$($env:VERSION)_x64-setup.exe"
+          $zip = "BAX_$($env:VERSION)_x64-portable.zip"
+          $files = @("stage/full/$name")
+          if ($env:FROM) { $files += "stage/raw/$name" }
+          ./stage/checks/verify-update.exe @files
+          if ($LASTEXITCODE) { throw '安装包签名校验失败' }
+          New-Item -Type Directory release | Out-Null
+          Copy-Item -LiteralPath "stage/full/$name","stage/full/$name.sig","stage/full/$zip" release/
+          $base = "previous/BAX_$($env:FROM)_x64-setup.exe"
+          if ($env:FROM -and (Test-Path $base) -and (Test-Path "$base.sig")) {
+            ./stage/checks/verify-update.exe $base
+            if ($LASTEXITCODE) { throw '历史包签名校验失败' }
+            7z e -y -oprevious $base bax-app.exe
+            if ($LASTEXITCODE -or !(Test-Path previous/bax-app.exe)) { throw '历史包提取失败' }
+            node scripts/release-delta.mjs $env:FROM previous/bax-app.exe "stage/raw/$name" release
+            if ($LASTEXITCODE) { throw '增量构建失败' }
+            $patch = "release/$name.from-$env:FROM.bxd"
+            if (Test-Path $patch) {
+              ./stage/checks/verify-delta.exe previous/bax-app.exe $patch "stage/raw/$name"
+              if ($LASTEXITCODE) { throw '增量还原失败' }
+            }
+          }
+          node scripts/release-manifest.mjs release $env:VERSION
+          if ($LASTEXITCODE) { throw '清单校验失败' }
+          if (Test-Path release/delta-v1.json) { Remove-Item -LiteralPath release/delta-v1.json }
+          $sums = Get-ChildItem release -File | Sort-Object Name | ForEach-Object {
+            "$( (Get-FileHash $_.FullName).Hash.ToLowerInvariant() )  $($_.Name)"
+          }
+          [IO.File]::WriteAllText((Join-Path $PWD 'release/SHA256SUMS.txt'), ($sums -join "`n") + "`n")
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: upload
         with:
-          name: windows-x64
+          name: verified-${{ github.run_attempt }}
+          path: release/
           if-no-files-found: error
-          path: |
-            target/release/bundle/nsis/BAX_*.exe
-            target/release/bundle/nsis/BAX_*.sig
-            target/release/bundle/nsis/*.bxd
-            target/release/bundle/nsis/delta-v1.json
-            target/release/bundle/portable/BAX_*.zip
-  draft:
-    needs: build
+          compression-level: 0
+
+  publish:
+    needs: [plan, verify]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      SHA: ${{ needs.plan.outputs.sha }}
+      FROM: ${{ needs.plan.outputs.previous }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          node-version: '22'
-      - uses: actions/download-artifact@v4
-        with:
-          name: windows-x64
-          path: artifacts
-      - name: Assemble update feed
-        run: |
-          mkdir release
-          find artifacts -type f -exec cp '{}' release/ \;
-          node scripts/release-manifest.mjs release "${GITHUB_REF_NAME#v}"
-          rm -f release/delta-v1.json
-          cd release && sha256sum BAX_* > SHA256SUMS.txt
-      - name: Create draft release
+          artifact-ids: ${{ needs.verify.outputs.artifact }}
+          merge-multiple: true
+          path: release
+      - name: Create the official custom release on the exact tested SHA
+        shell: bash
+        working-directory: release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" release/* --verify-tag --draft --title "BAX $GITHUB_REF_NAME" --generate-notes
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$SHA" =~ ^[a-f0-9]{40}$ ]]
+          tag="custom-v$VERSION"
+          name="BAX_${VERSION}_x64-setup.exe"
+          files=("$name" "$name.sig" "BAX_${VERSION}_x64-portable.zip" latest.json SHA256SUMS.txt)
+          if [[ -n "$FROM" && -f "$name.from-$FROM.bxd" ]]; then files+=("$name.from-$FROM.bxd"); fi
+          for file in "${files[@]}"; do test -s "$file"; done
+          sha256sum --strict -c SHA256SUMS.txt
+          repo="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$repo/branches/custom%2Fmain" --jq .commit.sha)" = "$SHA"
+          refs=$(gh api "$repo/git/matching-refs/tags/$tag" --jq ".[] | select(.ref == \"refs/tags/$tag\") | .object.sha")
+          if [[ -z "$refs" ]]; then
+            gh api -X POST "$repo/git/refs" -f ref="refs/tags/$tag" -f sha="$SHA" >/dev/null
+          else
+            test "$(gh api "$repo/commits/$tag" --jq .sha)" = "$SHA"
+          fi
+          gh release create "$tag" "${files[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag --target "$SHA" --latest --title "BAX $tag" --generate-notes
