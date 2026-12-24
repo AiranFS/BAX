@@ -36,24 +36,21 @@ def train_one(include_hud, out_path, metrics_path, ckpt_path):
     print(gpu, torch.__version__, 'hud' if include_hud else 'base')
     train, test = split_icons()
     x, y, _ = dataset(train, False, include_hud=include_hud)
-    net = model().cuda()
-    opt = torch.optim.AdamW(net.parameters(), lr=2.5e-3, weight_decay=1e-4)
-    schedule = torch.optim.lr_scheduler.CosineAnnealingLR(opt, 12)
-    loss_fn = nn.CrossEntropyLoss()
-    g = torch.Generator().manual_seed(8513)
+    x = batches(x)
+    y = torch.from_numpy(y).cuda()
+    net = model().cuda().train()
+    opt = torch.optim.AdamW(net.parameters(), lr=.003)
+    schedule = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=12)
     for epoch in range(12):
-        net.train()
-        order = torch.randperm(len(y), generator=g).numpy()
-        total = 0.0
-        for start in range(0, len(y), 256):
-            idx = order[start:start+256]
+        total = torch.zeros((), device='cuda')
+        for idx in torch.randperm(len(y), device='cuda').split(256):
             opt.zero_grad(set_to_none=True)
-            loss = loss_fn(net(batches(x[idx])), torch.from_numpy(y[idx]).cuda())
+            loss = nn.functional.cross_entropy(net(x[idx]), y[idx])
             loss.backward()
             opt.step()
             total += loss.detach()*len(idx)
         schedule.step()
-        print('epoch', epoch+1, 'loss', float(total)/len(y))
+        print('epoch',epoch+1,'loss',float(total)/len(y))
     ckpt_path.parent.mkdir(parents=True, exist_ok=True)
     torch.save(net.state_dict(), ckpt_path)
     net.eval()
@@ -106,12 +103,21 @@ def main():
     ap.add_argument('--metrics', type=Path, default=LOCAL / 'metrics.json')
     ap.add_argument('--no-deploy', action='store_true')
     args = ap.parse_args()
+    work = args.out.parent
     if args.variant == 'dual':
-        base_onnx = train_one(False, LOCAL / 'v1.onnx', LOCAL / 'v1.json', LOCAL / 'v1.pt')
-        hud_onnx = train_one(True, LOCAL / 'v2.onnx', LOCAL / 'v2.json', LOCAL / 'v2.pt')
+        if args.out.name in ('v1.onnx', 'v2.onnx'):
+            ap.error('双输出文件名与单分支文件名冲突')
+        base_onnx = train_one(False, work / 'v1.onnx', work / 'v1.json', work / 'v1.pt')
+        hud_onnx = train_one(True, work / 'v2.onnx', work / 'v2.json', work / 'v2.pt')
         merge(base_onnx, hud_onnx, args.out)
+        reports = {name: json.loads((work / f'{name}.json').read_text(encoding='utf8'))
+                   for name in ('v1', 'v2')}
+        data = args.out.read_bytes()
+        reports.update(bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+        args.metrics.parent.mkdir(parents=True, exist_ok=True)
+        args.metrics.write_text(json.dumps(reports, indent=2), encoding='utf8')
     else:
-        train_one(args.variant == 'hud', args.out, args.metrics, LOCAL / f'{args.variant}.pt')
+        train_one(args.variant == 'hud', args.out, args.metrics, work / f'{args.variant}.pt')
     if not args.no_deploy:
         target = ROOT / 'extensions/lastseen/models/lastseen.onnx'
         target.parent.mkdir(parents=True, exist_ok=True)
