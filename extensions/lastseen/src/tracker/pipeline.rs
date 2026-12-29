@@ -23,9 +23,15 @@ use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
 pub type PreviewWaiter = Sender<Result<PreviewRaw, String>>;
-pub type PreviewWaiters = Arc<Mutex<Vec<PreviewWaiter>>>;
+pub(crate) struct PreviewRequest {
+    pub id: Arc<()>,
+    pub requested: Instant,
+    pub deadline: Instant,
+    pub reply: PreviewWaiter,
+}
+pub(crate) type PreviewSlot = Arc<Mutex<Option<PreviewRequest>>>;
 type PreviewRgba = Result<(u32, u32, Vec<u8>), String>;
-type PreviewPayload = (PreviewRgba, Vec<PreviewWaiter>);
+type PreviewPayload = (PreviewRgba, PreviewWaiter);
 
 struct VisionPacket {
     cfg: Arc<AppConfig>,
@@ -58,7 +64,7 @@ pub struct PipelineHandles {
     pub render: Arc<ArcSwap<(f32, f32, u64)>>,
     pub cmd_tx: Sender<ControlCommand>,
     pub shutdown: Arc<AtomicBool>,
-    pub preview_waiters: PreviewWaiters,
+    pub(crate) preview_slot: PreviewSlot,
 }
 
 pub struct PipelineHandle {
@@ -87,7 +93,6 @@ pub fn start_vision_pipeline(initial_cfg: AppConfig) -> PipelineHandle {
     let geometry = Arc::new(ArcSwap::from_pointee(None));
     let telemetry = Arc::new(TelemetryHistory::new(240));
     let shutdown = Arc::new(AtomicBool::new(false));
-    let preview_waiters = Arc::new(Mutex::new(Vec::new()));
     let (cmd_tx, cmd_rx) = bounded::<ControlCommand>(32);
 
     let handles = PipelineHandles {
@@ -102,7 +107,7 @@ pub fn start_vision_pipeline(initial_cfg: AppConfig) -> PipelineHandle {
         telemetry: Arc::clone(&telemetry),
         cmd_tx: cmd_tx.clone(),
         shutdown: Arc::clone(&shutdown),
-        preview_waiters: Arc::clone(&preview_waiters),
+        preview_slot: Default::default(),
     };
 
     let (pkt_tx, pkt_rx) = bounded::<VisionPacket>(1);
@@ -128,6 +133,18 @@ pub fn start_vision_pipeline(initial_cfg: AppConfig) -> PipelineHandle {
         cap_thread: Some(cap_thread),
         track_thread: Some(track_thread),
     }
+}
+
+fn preview_target_valid(geom: &WindowGeometry) -> bool {
+    query_window_geometry(geom.hwnd_raw).is_some_and(|now| {
+        now.foreground
+            && now.visible
+            && !now.minimized
+            && now.width == geom.width
+            && now.height == geom.height
+            && now.client_x == geom.client_x
+            && now.client_y == geom.client_y
+    })
 }
 
 fn capture_motion_loop(h: PipelineHandles, pkt_tx: Sender<VisionPacket>) {
@@ -260,6 +277,13 @@ fn capture_motion_loop(h: PipelineHandles, pkt_tx: Sender<VisionPacket>) {
         }
 
         let cap = capturer.as_mut().unwrap();
+        // 只在请求之后取得的新帧上读回。采集前后都复核前台窗口，避开切换中的桌面。
+        let preview_ready = h
+            .preview_slot
+            .lock()
+            .as_ref()
+            .is_some_and(|req| req.requested <= loop_t0 && req.deadline > Instant::now())
+            && preview_target_valid(&geom);
         let frame_res = cap.acquire_gpu_frame(&geom, Duration::from_millis(24));
         let gpu_cap = match frame_res {
             Ok(Some(f)) => f,
@@ -280,15 +304,9 @@ fn capture_motion_loop(h: PipelineHandles, pkt_tx: Sender<VisionPacket>) {
         };
 
         // Backpressure is applied BEFORE updating temporal state. Every computed delta is delivered.
-        let has_preview_waiter = !h.preview_waiters.lock().is_empty();
-        if (!gpu_cap.is_new && !has_preview_waiter) || pkt_tx.is_full() {
+        if !gpu_cap.is_new || pkt_tx.is_full() {
             continue;
         }
-        let preview_waiters = if has_preview_waiter {
-            std::mem::take(&mut *h.preview_waiters.lock())
-        } else {
-            Vec::new()
-        };
         frame_seq += 1;
         let ts = start_epoch.elapsed().as_secs_f64();
 
@@ -299,17 +317,22 @@ fn capture_motion_loop(h: PipelineHandles, pkt_tx: Sender<VisionPacket>) {
             Vec::new()
         };
 
-        let is_detection_frame =
-            !preview_waiters.is_empty() || smooth_cap_fps <= 65.0 || frame_seq.is_multiple_of(2);
-        let preview = if preview_waiters.is_empty() {
-            None
+        let preview = if preview_ready && preview_target_valid(&geom) {
+            let pending = h
+                .preview_slot
+                .lock()
+                .take_if(|req| req.requested <= loop_t0 && req.deadline > Instant::now());
+            pending.map(|req| {
+                let rgba = d3d
+                    .readback_texture_rgba(&gpu_cap.texture)
+                    .map_err(|e| format!("预览截帧读回失败: {e:#}"));
+                (rgba, req.reply)
+            })
         } else {
-            let rgba = d3d
-                .readback_texture_rgba(&gpu_cap.texture)
-                .map_err(|e| format!("预览截帧读回失败: {e:#}"));
-            Some((rgba, preview_waiters))
+            None
         };
-
+        let is_detection_frame =
+            preview.is_some() || smooth_cap_fps <= 65.0 || frame_seq.is_multiple_of(2);
         let gpu_frame = match gpu_cs.process_gpu_texture(
             &gpu_cap.texture,
             gpu_cap.width,
@@ -403,7 +426,7 @@ fn capture_motion_loop(h: PipelineHandles, pkt_tx: Sender<VisionPacket>) {
             }
         }
     }
-    h.preview_waiters.lock().clear();
+    *h.preview_slot.lock() = None;
 }
 
 fn detect_track_loop(
@@ -477,7 +500,7 @@ fn detect_track_loop(
             let t_det = Instant::now();
             let dets = detector.detect_from_gpu(&pkt.gpu_frame, &cfg, Some(&mut classifier));
             detections = dets.len();
-            if let Some((rgba_res, waiters)) = pkt.preview {
+            if let Some((rgba_res, reply)) = pkt.preview {
                 let wf = pkt.gpu_frame.width.max(1) as f32;
                 let hf = pkt.gpu_frame.height.max(1) as f32;
                 let det_rects: Vec<[f32; 4]> = dets
@@ -516,29 +539,18 @@ fn detect_track_loop(
                     .filter(|e| e.enabled && !e.name.starts_with("custom_"))
                     .map(|e| e.rect)
                     .collect();
-                match rgba_res {
-                    Ok((w, h_px, rgba)) => {
-                        let raw = PreviewRaw {
-                            frame_seq: pkt.frame_seq,
-                            width: w,
-                            height: h_px,
-                            rgba,
-                            detections: det_rects,
-                            minimap,
-                            bax,
-                            exclusions,
-                            hud,
-                        };
-                        for tx in waiters {
-                            let _ = tx.try_send(Ok(raw.clone()));
-                        }
-                    }
-                    Err(msg) => {
-                        for tx in waiters {
-                            let _ = tx.try_send(Err(msg.clone()));
-                        }
-                    }
-                }
+                let result = rgba_res.map(|(width, height, rgba)| PreviewRaw {
+                    frame_seq: pkt.frame_seq,
+                    width,
+                    height,
+                    rgba,
+                    detections: det_rects,
+                    minimap,
+                    bax,
+                    exclusions,
+                    hud,
+                });
+                let _ = reply.try_send(result);
             }
             if **h.model.load() != classifier.status {
                 h.model.store(Arc::new(classifier.status.clone()));

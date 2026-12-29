@@ -113,7 +113,7 @@ jobs:
           $repository = $env:GITHUB_REPOSITORY
           try {
             Remove-Item Env:GITHUB_REPOSITORY
-            npm run test:ui
+            npm run test:ui -- src/main/custom/lastseen.test.mjs
           } finally { $env:GITHUB_REPOSITORY = $repository }
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm run build

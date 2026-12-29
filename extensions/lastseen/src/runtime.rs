@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-use crate::tracker::pipeline::PreviewWaiters;
+use crate::tracker::pipeline::{PreviewRequest, PreviewSlot};
 use crate::{common::*, overlay, tracker};
 use anyhow::{Context, Result, bail, ensure};
 use crossbeam_channel::{RecvTimeoutError, bounded};
@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::{
     io::Cursor,
     sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use std::{path::PathBuf, sync::Arc};
 
@@ -148,22 +148,32 @@ pub(crate) fn encode_preview_png(raw: PreviewRaw, max_width: u32) -> Result<Prev
 
 #[derive(Clone)]
 pub struct PreviewHandle {
-    waiters: PreviewWaiters,
+    slot: PreviewSlot,
     shutdown: Arc<AtomicBool>,
 }
 
 impl PreviewHandle {
     pub fn capture(&self, timeout: Duration) -> Result<PreviewFrame> {
-        if self.shutdown.load(Ordering::Acquire) {
-            bail!("最后目击未在运行，无法截取预览");
+        let requested = Instant::now();
+        let deadline = requested.checked_add(timeout).context("预览等待时长无效")?;
+        let id = Arc::new(());
+        let (reply, rx) = bounded(1);
+        {
+            let mut slot = self.slot.lock();
+            ensure!(!self.shutdown.load(Ordering::Acquire), "最后目击已停止");
+            ensure!(slot.is_none(), "已有预览请求正在等待游戏画面");
+            *slot = Some(PreviewRequest {
+                id: id.clone(),
+                requested,
+                deadline,
+                reply,
+            });
         }
-        let (tx, rx) = bounded(1);
-        self.waiters.lock().push(tx);
-        match rx.recv_timeout(timeout) {
+        match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(Ok(raw)) => encode_preview_png(raw, PREVIEW_MAX_WIDTH),
             Ok(Err(msg)) => bail!("{msg}"),
             Err(RecvTimeoutError::Timeout) => {
-                self.waiters.lock().retain(|s| !s.is_full());
+                self.slot.lock().take_if(|req| Arc::ptr_eq(&req.id, &id));
                 bail!("等待游戏前台画面超时，请切回《断箭》窗口后重试");
             }
             Err(RecvTimeoutError::Disconnected) => bail!("最后目击已停止，预览已取消"),
@@ -205,7 +215,7 @@ impl Runtime {
     pub fn preview_handle(&self) -> PreviewHandle {
         let h = self.handles();
         PreviewHandle {
-            waiters: Arc::clone(&h.preview_waiters),
+            slot: Arc::clone(&h.preview_slot),
             shutdown: Arc::clone(&h.shutdown),
         }
     }
@@ -300,15 +310,51 @@ mod tests {
         assert_eq!(decoded.get_pixel(480, 270).0, [255, 106, 2, 255]);
 
         let closed = PreviewHandle {
-            waiters: Arc::new(parking_lot::Mutex::new(Vec::new())),
+            slot: Default::default(),
             shutdown: Arc::new(AtomicBool::new(true)),
         };
         assert!(closed.capture(Duration::from_millis(10)).is_err());
         let timeout_h = PreviewHandle {
-            waiters: Arc::new(parking_lot::Mutex::new(Vec::new())),
+            slot: Default::default(),
             shutdown: Arc::new(AtomicBool::new(false)),
         };
         assert!(timeout_h.capture(Duration::from_millis(15)).is_err());
+    }
+    #[test]
+    fn timed_out_preview_releases_request() {
+        let handle = PreviewHandle {
+            slot: Default::default(),
+            shutdown: Arc::new(AtomicBool::new(false)),
+        };
+        for _ in 0..2 {
+            assert!(handle.capture(Duration::ZERO).is_err());
+            assert!(handle.slot.lock().is_none());
+        }
+    }
+    #[test]
+    fn duplicate_preview_preserves_first_request() {
+        let (reply, rx) = bounded(1);
+        let requested = Instant::now();
+        let handle = PreviewHandle {
+            slot: Default::default(),
+            shutdown: Arc::new(AtomicBool::new(false)),
+        };
+        *handle.slot.lock() = Some(PreviewRequest {
+            id: Arc::new(()),
+            requested,
+            deadline: requested + Duration::from_secs(15),
+            reply,
+        });
+        assert!(handle.capture(Duration::ZERO).is_err());
+        let pending = handle.slot.lock().take().expect("首个请求仍在等待");
+        pending
+            .reply
+            .try_send(Err("first".to_owned()))
+            .expect("响应");
+        assert_eq!(
+            rx.try_recv().expect("首个响应").expect_err("测试错误"),
+            "first"
+        );
     }
     #[test]
     fn public_contract() {

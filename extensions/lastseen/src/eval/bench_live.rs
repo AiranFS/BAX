@@ -303,7 +303,7 @@ pub fn run_live_benchmark(
     let direct_ratio = direct_cnt as f32 / collected.len().max(1) as f32;
     let backend_name = collected
         .last()
-        .map(|s| s.backend_name.clone())
+        .map(|s| s.backend_name.to_ascii_lowercase())
         .unwrap_or_else(|| "no frames".into());
 
     let zero_self_cap = wgc_used
