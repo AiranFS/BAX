@@ -3,13 +3,24 @@
 use super::gpu_cs::{PackedRoiPatch, unpack_rgb};
 use crate::common::Detection;
 use anyhow::{Context, Result, ensure};
-use ort::{execution_providers::DirectMLExecutionProvider, session::Session, value::Tensor};
+use ort::{
+    execution_providers::{CPUExecutionProvider, DirectMLExecutionProvider},
+    session::Session,
+    value::Tensor,
+};
 use std::{path::Path, time::Instant};
 
 const SIZE: usize = 48;
 const PLANE: usize = SIZE * SIZE;
-// DirectML 在建会话时知道 N，便可提前准备固定形状的计算图。
-const FIXED_BATCH: usize = 16;
+pub(crate) const ROW_LEN: usize = 3 * PLANE;
+pub(crate) const FIXED_BATCH: usize = 16;
+pub(crate) const CPU_THREADS: usize = 4;
+
+#[derive(Clone, Copy)]
+enum Backend {
+    Cpu,
+    DirectML,
+}
 
 fn input_rows(n: usize, fixed: bool) -> usize {
     if fixed && (1..=FIXED_BATCH).contains(&n) {
@@ -58,7 +69,7 @@ pub(crate) fn crops(dets: &[Detection], patches: &[PackedRoiPatch]) -> Vec<f32> 
     data
 }
 
-fn load(path: &Path, fixed: bool) -> Result<Session> {
+fn load(path: &Path, backend: Backend, fixed: bool) -> Result<Session> {
     ensure!(path.is_file(), "缺少模型 {}", path.display());
     let dir = match std::env::var_os("BAX_ORT_DIR") {
         Some(dir) => std::path::PathBuf::from(dir),
@@ -78,15 +89,25 @@ fn load(path: &Path, fixed: bool) -> Result<Session> {
     } else {
         builder
     };
-    let session = builder
-        .with_intra_threads(1)?
+    let builder = builder
         .with_inter_threads(1)?
-        .with_memory_pattern(false)?
-        .with_parallel_execution(false)?
-        .with_execution_providers([DirectMLExecutionProvider::default()
-            .build()
-            .error_on_failure()])?
-        .commit_from_file(path)?;
+        .with_parallel_execution(false)?;
+    let mut session = match backend {
+        Backend::Cpu => builder
+            .with_intra_threads(CPU_THREADS)?
+            .with_memory_pattern(true)?
+            .with_execution_providers([CPUExecutionProvider::default()
+                .with_arena_allocator(true)
+                .build()
+                .error_on_failure()])?,
+        Backend::DirectML => builder
+            .with_intra_threads(1)?
+            .with_memory_pattern(false)?
+            .with_execution_providers([DirectMLExecutionProvider::default()
+                .build()
+                .error_on_failure()])?,
+    }
+    .commit_from_file(path)?;
     ensure!(
         session.inputs.len() == 1
             && (session.outputs.len() == 1
@@ -95,14 +116,76 @@ fn load(path: &Path, fixed: bool) -> Result<Session> {
             && session.outputs[0].name == "logits",
         "模型接口应为 rgb → logits"
     );
+    if fixed {
+        // 预热同时核验固定形状和两个输出，失败时仍可用动态会话。
+        run_raw(
+            &mut session,
+            vec![0.; FIXED_BATCH * ROW_LEN],
+            FIXED_BATCH,
+            FIXED_BATCH,
+        )?;
+    }
     Ok(session)
 }
-type Scores = [f32; 3];
+
+pub(crate) type Scores = [f32; 3];
+
+#[derive(Clone, Copy)]
+pub(crate) struct Heads {
+    pub logits: Scores,
+    pub hud_logits: Option<Scores>,
+}
+
+impl Heads {
+    pub fn selected(self, near_hud: bool) -> Scores {
+        decide(self.logits, self.hud_logits, near_hud)
+    }
+}
+
+pub(crate) fn keep(v: Scores) -> bool {
+    v[0] > v[1] && v[0] > v[2]
+}
+
+fn run_raw(
+    session: &mut Session,
+    mut batch: Vec<f32>,
+    n: usize,
+    rows: usize,
+) -> Result<(Vec<Heads>, f32)> {
+    ensure!(
+        n > 0 && n <= rows && batch.len() == n * ROW_LEN,
+        "输入尺寸错误"
+    );
+    batch.resize(rows * ROW_LEN, 0.0);
+    let input = Tensor::from_array(([rows, 3, SIZE, SIZE], batch))?;
+    let start = Instant::now();
+    let out = session.run(ort::inputs![input])?;
+    let elapsed_ms = start.elapsed().as_secs_f32() * 1000.;
+    let read_head = |i: usize| -> Result<&[Scores]> {
+        let (shape, values) = out[i].try_extract_tensor::<f32>()?;
+        ensure!(
+            shape[..] == [rows as i64, 3] && values.iter().all(|v| v.is_finite()),
+            "无效的三分类 logits，输出索引 {i}"
+        );
+        Ok(&values.as_chunks::<3>().0[..n])
+    };
+    let primary = read_head(0)?;
+    let hud = (out.len() == 2).then(|| read_head(1)).transpose()?;
+    let answers = primary
+        .iter()
+        .enumerate()
+        .map(|(i, &logits)| Heads {
+            logits,
+            hud_logits: hud.map(|v| v[i]),
+        })
+        .collect();
+    Ok((answers, elapsed_ms))
+}
 
 fn decide(primary: Scores, hud: Option<Scores>, near_hud: bool) -> Scores {
     // 主网络已确认的标牌始终保留。遮挡网络仅在顶栏区域补判，敌军后验需达到 90%。
     if near_hud
-        && !(primary[0] > primary[1] && primary[0] > primary[2])
+        && !keep(primary)
         && let Some(v) = hud
         && (v[1] - v[0]).exp() + (v[2] - v[0]).exp() <= 1.0 / 9.0
     {
@@ -112,7 +195,7 @@ fn decide(primary: Scores, hud: Option<Scores>, near_hud: bool) -> Scores {
 }
 
 pub struct CandidateClassifier {
-    session: Option<Session>,
+    session: Option<(Backend, Session)>,
     fixed: Option<Session>,
     pub input_batch_size: usize,
     pub status: String,
@@ -125,16 +208,34 @@ pub struct CandidateClassifier {
 }
 impl CandidateClassifier {
     pub fn new(path: &Path) -> Self {
+        Self::with_backend(path, "auto")
+    }
+
+    pub fn with_backend(path: &Path, backend: &str) -> Self {
         let start = Instant::now();
-        let loaded = std::panic::catch_unwind(|| load(path, false))
+        // 固定 16 行离线对照中，游戏占用 GPU 时 CPU 的尾延迟更低。
+        // auto 采用实测策略，运行时无需查询或监控其他进程。
+        let backend = match backend {
+            "auto" | "cpu" => Backend::Cpu,
+            _ => Backend::DirectML,
+        };
+        let loaded = std::panic::catch_unwind(|| load(path, backend, false))
             .unwrap_or_else(|_| Err(anyhow::anyhow!("运行库初始化异常")));
         let (session, status) = match loaded {
-            Ok(s) => (Some(s), "DirectML".into()),
+            Ok(s) => {
+                let name = match backend {
+                    Backend::Cpu => "CPU",
+                    Backend::DirectML => "DirectML",
+                };
+                (Some((backend, s)), name.into())
+            }
             Err(e) => (None, format!("geometry: {e:#}")),
         };
-        let fixed = session
-            .as_ref()
-            .and_then(|_| std::panic::catch_unwind(|| load(path, true)).ok()?.ok());
+        let fixed = session.as_ref().and_then(|_| {
+            std::panic::catch_unwind(|| load(path, backend, true))
+                .ok()?
+                .ok()
+        });
         Self {
             session,
             fixed,
@@ -147,45 +248,35 @@ impl CandidateClassifier {
             startup_ms: start.elapsed().as_secs_f32() * 1000.,
         }
     }
-    fn infer_batch(
-        &mut self,
-        mut batch: Vec<f32>,
-        n: usize,
-        near_hud: &[bool],
-    ) -> Result<Vec<Scores>> {
-        ensure!(n > 0 && batch.len() == n * 3 * PLANE, "输入尺寸错误");
+
+    pub fn backend(&self) -> &'static str {
+        match &self.session {
+            Some((Backend::Cpu, _)) => "cpu",
+            Some((Backend::DirectML, _)) => "directml",
+            None => "geometry",
+        }
+    }
+
+    pub(crate) fn infer_raw(&mut self, batch: Vec<f32>, n: usize) -> Result<Vec<Heads>> {
         let rows = input_rows(n, self.fixed.is_some());
         let s = match &mut self.fixed {
             Some(fixed) if n <= FIXED_BATCH => fixed,
-            _ => self.session.as_mut().context("模型会话未就绪")?,
+            _ => &mut self.session.as_mut().context("模型会话未就绪")?.1,
         };
         self.input_batch_size = rows;
-        batch.resize(rows * 3 * PLANE, 0.0);
-        let input = Tensor::from_array(([rows, 3, SIZE, SIZE], batch))?;
-        let start = Instant::now();
-        let out = s.run(ort::inputs![input])?;
-        self.last_ms = start.elapsed().as_secs_f32() * 1000.;
-        let (shape, values) = out[0].try_extract_tensor::<f32>()?;
-        ensure!(
-            shape[..] == [rows as i64, 3] && values.iter().all(|v| v.is_finite()),
-            "无效的三分类 logits"
-        );
-        let mut answer = values.as_chunks::<3>().0[..n].to_vec();
-        if out.len() == 2 {
-            let (shape, scores) = out[1].try_extract_tensor::<f32>()?;
-            ensure!(
-                shape[..] == [rows as i64, 3] && scores.iter().all(|v| v.is_finite()),
-                "遮挡分类输出无效"
-            );
-            for ((v, h), &eligible) in answer
-                .iter_mut()
-                .zip(scores.as_chunks::<3>().0)
-                .zip(near_hud)
-            {
-                *v = decide(*v, Some(*h), eligible);
-            }
-        }
-        Ok(answer)
+        let (heads, elapsed_ms) = run_raw(s, batch, n, rows)?;
+        self.last_ms = elapsed_ms;
+        Ok(heads)
+    }
+
+    fn infer_batch(&mut self, batch: Vec<f32>, n: usize, near_hud: &[bool]) -> Result<Vec<Scores>> {
+        ensure!(near_hud.len() == n, "候选与顶栏标记数量应一致");
+        Ok(self
+            .infer_raw(batch, n)?
+            .into_iter()
+            .zip(near_hud)
+            .map(|(heads, &eligible)| heads.selected(eligible))
+            .collect())
     }
     pub fn filter(&mut self, dets: &mut Vec<Detection>, patches: &[PackedRoiPatch], screen_h: u32) {
         self.last_ms = 0.;
@@ -210,10 +301,7 @@ impl CandidateClassifier {
                         verdicts.push(d.clone());
                     }
                 }
-                dets.retain(|d| {
-                    let v = d.classification.unwrap_or_default();
-                    v[0] > v[1] && v[0] > v[2]
-                });
+                dets.retain(|d| keep(d.classification.unwrap_or_default()));
             }
             Err(e) => {
                 self.fixed = None;
@@ -227,6 +315,19 @@ impl CandidateClassifier {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_model_preserves_geometry() {
+        for backend in ["auto", "cpu", "directml"] {
+            let mut model = CandidateClassifier::with_backend(Path::new(""), backend);
+            assert_eq!(model.backend(), "geometry");
+            assert!(model.status.starts_with("geometry:"));
+            let mut dets = Vec::new();
+            model.filter(&mut dets, &[], 1080);
+            assert_eq!(model.batches, 0);
+            assert_eq!(model.input_batch_size, 0);
+        }
+    }
 
     #[test]
     fn padding_never_truncates_candidates() {
@@ -259,7 +360,18 @@ mod tests {
     #[ignore = "需要 Windows DirectML、运行库和独显"]
     fn fixed_batch_matches_dynamic_session() -> Result<()> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("models/lastseen.onnx");
-        let mut model = CandidateClassifier::new(&path);
+        assert_eq!(CandidateClassifier::new(&path).backend(), "cpu");
+        for backend in ["cpu", "directml"] {
+            let model = CandidateClassifier::with_backend(&path, backend);
+            assert_eq!(model.backend(), backend);
+            assert_eq!(model.batches, 0);
+            assert_eq!(model.last_ms, 0.);
+            check_fixed_batch(model)?;
+        }
+        Ok(())
+    }
+
+    fn check_fixed_batch(mut model: CandidateClassifier) -> Result<()> {
         let fast = model.fixed.take().context("未创建固定批会话")?;
         let mut reference = Vec::new();
         let cases = [1, 9, 15, 16, 17, 33];

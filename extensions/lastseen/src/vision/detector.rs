@@ -185,17 +185,34 @@ impl EnemyBadgeDetector {
             .map(|(idx, b)| ((idx + 1) as u8, b))
             .collect();
 
-        let all_candidates: Vec<Detection> = gpu
+        let active_jobs: Vec<(&PackedRoiPatch, u8, &WarmBandConfig)> = gpu
             .roi_patches
-            .par_iter()
+            .iter()
             .flat_map(|patch| {
-                let mut local = Vec::new();
-                for &(band_id, band_cfg) in &bands {
-                    detect_band_in_patch(
-                        patch, band_id, band_cfg, gpu.width, gpu.height, bw, bh, scale, pent, cfg,
-                        &mut local,
-                    );
+                let mut counts = [0usize; 7];
+                for &p in &patch.data {
+                    if unpack_is_allowed_3d(p) {
+                        let bid = unpack_warm_band(p) as usize;
+                        if bid < counts.len() {
+                            counts[bid] += 1;
+                        }
+                    }
                 }
+                bands
+                    .iter()
+                    .copied()
+                    .filter(move |&(band_id, _)| counts[band_id as usize] >= 18)
+                    .map(move |(band_id, band_cfg)| (patch, band_id, band_cfg))
+            })
+            .collect();
+        let all_candidates: Vec<Detection> = active_jobs
+            .par_iter()
+            .flat_map(|&(patch, band_id, band_cfg)| {
+                let mut local = Vec::new();
+                detect_band_in_patch(
+                    patch, band_id, band_cfg, gpu.width, gpu.height, bw, bh, scale, pent, cfg,
+                    &mut local,
+                );
                 local
             })
             .collect();

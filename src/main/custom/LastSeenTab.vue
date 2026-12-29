@@ -4,27 +4,10 @@ import { computed, onMounted, onUnmounted, ref, shallowRef } from "vue";
 import { locale } from "../../i18n/vue";
 import { errorText } from "../../shared/engine";
 
-type RGB = [number, number, number];
-interface Options {
-  backend: "dxgi" | "wgc";
-  targetFps: number;
-  ttlSec: number;
-  overrides: (RGB | null)[];
-}
-interface Status {
-  enabled: boolean;
-  options: Options;
-  gameColors: RGB[];
-  source: "game" | "cached" | "default";
-  exclusion: number[] | null;
-  error: string | null;
-  trayError: string | null;
-  runtime: null | {
-    running: boolean; focused: boolean; preset: string; backend: string; actual_backend: string;
-    model: string; error: string; capture_fps: number; render_fps: number; markers: number;
-  };
-}
-type Action = "clear" | "refresh" | { enable: boolean } | { save: Options };
+import { validList, type Options, type RGB, type Status, type ControlAction as Action } from "./lastseen-model";
+import LastSeenHistory from "./LastSeenHistory.vue";
+import LastSeenPreview from "./LastSeenPreview.vue";
+
 const text = (zh: string, en: string) => locale.value === "en" ? en : zh;
 const status = shallowRef<Status>();
 const runtime = computed(() => status.value?.runtime);
@@ -62,10 +45,10 @@ async function request(action?: Action) {
     const next = action ? await invoke<Status>("lastseen_control", { action }) : await invoke<Status>("lastseen_status");
     if (disposed || id !== generation) return;
     const saving = typeof action === "object" && "save" in action;
-    const savedBase = saving ? JSON.stringify(next.options) : "";
+    next.options = Object.assign({ inferenceBackend: "auto", exclusions: [] }, next.options);
     status.value = next;
     pollError.value = "";
-    if (saving) { baseline.value = savedBase; saved.value = true; }
+    if (saving) { reset(); saved.value = true; }
     else if (!dirty.value && baseline.value !== JSON.stringify(next.options)) reset();
   } catch (error) {
     if (disposed || id !== generation) return;
@@ -106,7 +89,7 @@ function setColor(i: number, event: Event) {
   if (draft.value) draft.value.overrides[i] = [byte(1), byte(3), byte(5)];
 }
 function submit() {
-  if (draft.value && !conflict.value && dirty.value) void request({ save: draft.value });
+  if (draft.value && !busy.value && validList(draft.value.exclusions) && !conflict.value && dirty.value) void request({ save: draft.value });
 }
 </script>
 
@@ -134,7 +117,9 @@ function submit() {
         <div><dt>{{ text("地图预设", "Map preset") }}</dt><dd>{{ runtime.preset }}</dd></div>
         <div><dt>{{ text("识别模型", "Model") }}</dt><dd>{{ runtime.model || '—' }}</dd></div>
         <div><dt>{{ text("信息窗排除区 (px)", "Excluded HUD (px)") }}</dt><dd>{{ status?.exclusion?.join(', ') || '—' }}</dd></div>
+        <div><dt>{{ text("实际推理后端", "Active inference backend") }}</dt><dd>{{ runtime.inference_backend || '—' }}</dd></div>
       </dl>
+      <LastSeenHistory v-if="runtime" :rows="runtime.history ?? []" :text="text" />
     </section>
     <form v-if="draft && status" class="card" @submit.prevent="submit" @input="saved = false">
       <h2>{{ text("采集与标记", "Capture and markers") }}</h2>
@@ -142,6 +127,11 @@ function submit() {
         <div class="row fields">
           <label>{{ text("采集方式", "Backend") }}
             <select v-model="draft.backend"><option value="dxgi">DXGI</option><option value="wgc">WGC</option></select>
+          </label>
+          <label>{{ text("推理后端", "Inference backend") }}
+            <select v-model="draft.inferenceBackend">
+              <option value="auto">{{ text("自动", "Auto") }}</option><option value="cpu">CPU</option><option value="directml">DirectML</option>
+            </select>
           </label>
           <label>{{ text("目标帧率 (FPS)", "Target FPS") }}
             <input v-model.number="draft.targetFps" type="number" required min="15" max="240" step="1" />
@@ -168,13 +158,15 @@ function submit() {
             </div>
           </div>
         </div>
+        <LastSeenPreview :text="text" :slot-name="slotName" :busy="busy" :running="!!runtime?.running"
+          v-model:rects="draft.exclusions" @pick="(i, rgb) => { if (draft && !busy) draft.overrides[i] = rgb }" />
       </fieldset>
       <p v-if="conflict" class="error" role="alert">{{ text("设置已在别处更改，请重新载入后再编辑。", "Settings changed elsewhere. Reload before editing again.") }}</p>
       <p v-if="actionError" class="error" role="alert">{{ actionError }}</p>
       <div class="row footer">
         <span role="status" class="hint">{{ busy ? text("正在处理…", "Applying…") : dirty ? text("有未保存的更改", "Unsaved changes") : saved ? text("已保存", "Saved") : '' }}</span>
         <button type="button" class="actions" :disabled="busy || !dirty" @click="reset">{{ conflict ? text("重新载入", "Reload") : text("撤销修改", "Revert") }}</button>
-        <button class="primary" :disabled="busy || !dirty || conflict || !draft">{{ text("保存设置", "Save settings") }}</button>
+        <button class="primary" :disabled="busy || !dirty || conflict || !validList(draft.exclusions)">{{ text("保存设置", "Save settings") }}</button>
       </div>
     </form>
   </div>

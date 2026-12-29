@@ -92,7 +92,13 @@ pub struct DetectorConfig {
     pub min_confidence: f32,
     /// Optional ONNX micro-classifier model path (when ort-classifier feature is enabled).
     pub onnx_classifier_path: Option<String>,
+    #[serde(default = "default_inference_backend")]
+    pub inference_backend: String,
     pub onnx_blend_weight: f32,
+}
+
+fn default_inference_backend() -> String {
+    "auto".into()
 }
 
 impl Default for DetectorConfig {
@@ -112,6 +118,7 @@ impl Default for DetectorConfig {
             nms_cross_band_radius_ratio: 0.22,
             min_confidence: 0.42,
             onnx_classifier_path: None,
+            inference_backend: default_inference_backend(),
             onnx_blend_weight: 0.35,
         }
     }

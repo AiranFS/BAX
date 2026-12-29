@@ -9,6 +9,8 @@ use std::sync::{
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct FrameTimings {
+    #[serde(default)]
+    pub inference_backend: String,
     pub timestamp_sec: f64,
     pub capture_ms: f32,
     pub gpu_cs_ms: f32,

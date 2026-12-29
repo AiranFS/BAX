@@ -4,6 +4,7 @@ use crate::common::{AppConfig, MotionEstimate, MotionMethod, compose_homography,
 use fast_image_resize::images::Image;
 use fast_image_resize::{PixelType, ResizeAlg, ResizeOptions, Resizer};
 use nalgebra::{DMatrix, Matrix3};
+use rayon::prelude::*;
 use rustfft::{FftPlanner, num_complex::Complex};
 use std::collections::VecDeque;
 use std::f32::consts::PI;
@@ -186,8 +187,10 @@ impl CameraMotionEstimator {
 
         // Build allowed-feature mask on luma_w x luma_h (excludes HUD + any DXGI overlay dirty rects)
         let allow_mask = build_luma_allow_mask(luma_w, luma_h, cfg, extra_exclusion_norm);
-        let curr_pyr = build_pyramid(luma, luma_w, luma_h, 3);
-        let curr_fft = self.compute_phase_fft(luma, luma_w, luma_h, &allow_mask);
+        let (curr_pyr, curr_fft) = rayon::join(
+            || build_pyramid(luma, luma_w, luma_h, 3),
+            || self.compute_phase_fft(luma, luma_w, luma_h, &allow_mask),
+        );
 
         if self.prev_luma.is_none() || self.luma_w != luma_w || self.luma_h != luma_h {
             self.luma_w = luma_w;
@@ -702,52 +705,56 @@ fn detect_grid_corners(
     let gy = 12usize;
     let cw = (w / gx).max(8);
     let ch = (h / gy).max(8);
-    let mut cands: Vec<(f32, f32, f32)> = Vec::with_capacity(gx * gy);
+    let mut cands: Vec<(f32, f32, f32)> = (0..gy)
+        .into_par_iter()
+        .flat_map_iter(|by| {
+            let y0 = (by * ch).max(6);
+            let y1 = ((by + 1) * ch).min(h.saturating_sub(6));
+            let mut row = Vec::with_capacity(gx);
+            for bx in 0..gx {
+                let x0 = (bx * cw).max(6);
+                let x1 = ((bx + 1) * cw).min(w.saturating_sub(6));
+                let mut best_score = 450.0f32;
+                let mut best_pt = None;
 
-    for by in 0..gy {
-        let y0 = (by * ch).max(6);
-        let y1 = ((by + 1) * ch).min(h.saturating_sub(6));
-        for bx in 0..gx {
-            let x0 = (bx * cw).max(6);
-            let x1 = ((bx + 1) * cw).min(w.saturating_sub(6));
-            let mut best_score = 450.0f32;
-            let mut best_pt = None;
-
-            for y in (y0..y1).step_by(2) {
-                for x in (x0..x1).step_by(2) {
-                    if !allow[y * w + x] {
-                        continue;
-                    }
-                    // 3x3 structure tensor Shi-Tomasi min eigenvalue
-                    let mut ixx = 0.0f32;
-                    let mut iyy = 0.0f32;
-                    let mut ixy = 0.0f32;
-                    for dy in -1isize..=1 {
-                        let yy = (y as isize + dy) as usize;
-                        for dx in -1isize..=1 {
-                            let xx = (x as isize + dx) as usize;
-                            let gx_v = luma[yy * w + xx + 1] as f32 - luma[yy * w + xx - 1] as f32;
-                            let gy_v =
-                                luma[(yy + 1) * w + xx] as f32 - luma[(yy - 1) * w + xx] as f32;
-                            ixx += gx_v * gx_v;
-                            iyy += gy_v * gy_v;
-                            ixy += gx_v * gy_v;
+                for y in (y0..y1).step_by(2) {
+                    for x in (x0..x1).step_by(2) {
+                        if !allow[y * w + x] {
+                            continue;
+                        }
+                        // 3x3 structure tensor Shi-Tomasi min eigenvalue
+                        let mut ixx = 0.0f32;
+                        let mut iyy = 0.0f32;
+                        let mut ixy = 0.0f32;
+                        for dy in -1isize..=1 {
+                            let yy = (y as isize + dy) as usize;
+                            for dx in -1isize..=1 {
+                                let xx = (x as isize + dx) as usize;
+                                let gx_v =
+                                    luma[yy * w + xx + 1] as f32 - luma[yy * w + xx - 1] as f32;
+                                let gy_v =
+                                    luma[(yy + 1) * w + xx] as f32 - luma[(yy - 1) * w + xx] as f32;
+                                ixx += gx_v * gx_v;
+                                iyy += gy_v * gy_v;
+                                ixy += gx_v * gy_v;
+                            }
+                        }
+                        let tr = ixx + iyy;
+                        let disc = ((ixx - iyy) * (ixx - iyy) + 4.0 * ixy * ixy).sqrt();
+                        let min_eig = 0.5 * (tr - disc);
+                        if min_eig > best_score {
+                            best_score = min_eig;
+                            best_pt = Some((x as f32, y as f32));
                         }
                     }
-                    let tr = ixx + iyy;
-                    let disc = ((ixx - iyy) * (ixx - iyy) + 4.0 * ixy * ixy).sqrt();
-                    let min_eig = 0.5 * (tr - disc);
-                    if min_eig > best_score {
-                        best_score = min_eig;
-                        best_pt = Some((x as f32, y as f32));
-                    }
+                }
+                if let Some((px, py)) = best_pt {
+                    row.push((px, py, best_score));
                 }
             }
-            if let Some((px, py)) = best_pt {
-                cands.push((px, py, best_score));
-            }
-        }
-    }
+            row
+        })
+        .collect();
 
     cands.sort_by(|a, b| b.2.total_cmp(&a.2));
     cands.truncate(max_corners);
@@ -892,19 +899,16 @@ fn track_lk_pyramid(
     corners: &[(f32, f32)],
     prior: (f32, f32),
 ) -> Vec<PointPair> {
-    let mut out = Vec::with_capacity(corners.len());
-    for &(px, py) in corners {
-        if let Some((nx, ny)) = lk_track_single(prev_pyr, curr_pyr, px, py, prior.0, prior.1) {
+    corners
+        .par_iter()
+        .filter_map(|&(px, py)| {
+            let (nx, ny) = lk_track_single(prev_pyr, curr_pyr, px, py, prior.0, prior.1)?;
             // Forward-backward check eliminates drifting/occluded/explosion points
-            if let Some((bx, by)) = lk_track_single(curr_pyr, prev_pyr, nx, ny, px - nx, py - ny) {
-                let fb_err = (bx - px).hypot(by - py);
-                if fb_err <= 2.2 {
-                    out.push(((px as f64, py as f64), (nx as f64, ny as f64)));
-                }
-            }
-        }
-    }
-    out
+            let (bx, by) = lk_track_single(curr_pyr, prev_pyr, nx, ny, px - nx, py - ny)?;
+            let fb_err = (bx - px).hypot(by - py);
+            (fb_err <= 2.2).then_some(((px as f64, py as f64), (nx as f64, ny as f64)))
+        })
+        .collect()
 }
 
 /// FAST-9 corner detector + orientation-aligned 256-bit BRIEF descriptor.

@@ -197,6 +197,32 @@ impl Default for RenderScene {
 }
 
 #[derive(Debug, Clone)]
+pub struct PreviewRaw {
+    pub frame_seq: u64,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+    pub detections: Vec<[f32; 4]>,
+    pub minimap: Option<[f32; 4]>,
+    pub bax: Option<[f32; 4]>,
+    pub exclusions: Vec<[f32; 4]>,
+    pub hud: Vec<[f32; 4]>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PreviewFrame {
+    pub frame: u64,
+    pub width: u32,
+    pub height: u32,
+    pub png: Vec<u8>,
+    pub detections: Vec<[f32; 4]>,
+    pub minimap: Option<[f32; 4]>,
+    pub bax: Option<[f32; 4]>,
+    pub exclusions: Vec<[f32; 4]>,
+    pub hud: Vec<[f32; 4]>,
+}
+
+#[derive(Debug, Clone)]
 pub enum ControlCommand {
     ClearLastSeen,
     Shutdown,

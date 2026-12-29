@@ -4,9 +4,10 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use bax_core::{Connection, Phase};
 use bax_engine::Snapshot;
-use lastseen::{Runtime, Settings};
+use lastseen::{PreviewFrame, Runtime, Settings};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, Submenu};
@@ -20,13 +21,21 @@ const KEY: &str = "ui.lastseen";
 const REFRESH: Duration = Duration::from_secs(10);
 type Colors = [[u8; 3]; 11];
 
+fn default_inference_backend() -> String {
+    "auto".to_owned()
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Options {
     backend: String,
+    #[serde(default = "default_inference_backend")]
+    inference_backend: String,
     target_fps: u32,
     ttl_sec: f32,
     overrides: [Option<[u8; 3]>; 11],
+    #[serde(default)]
+    exclusions: Vec<[f32; 4]>,
 }
 
 impl Default for Options {
@@ -34,9 +43,11 @@ impl Default for Options {
         let s = Settings::default();
         Self {
             backend: s.backend,
+            inference_backend: s.inference_backend,
             target_fps: s.target_fps,
             ttl_sec: s.ttl_sec,
             overrides: [None; 11],
+            exclusions: s.exclusions,
         }
     }
 }
@@ -46,6 +57,7 @@ impl Options {
         matches!(self.backend.as_str(), "dxgi" | "wgc")
             && (15..=240).contains(&self.target_fps)
             && (1.0..=120.0).contains(&self.ttl_sec)
+            && Settings::valid_vision(&self.inference_backend, &self.exclusions)
     }
 
     fn read(snapshot: &Snapshot) -> Self {
@@ -177,6 +189,8 @@ impl Session {
         let settings = Settings {
             colors: prefs.colors(self.colors()),
             backend: prefs.backend,
+            inference_backend: prefs.inference_backend,
+            exclusions: prefs.exclusions,
             target_fps: prefs.target_fps,
             ttl_sec: prefs.ttl_sec,
             map: map_key(map).to_owned(),
@@ -319,9 +333,21 @@ fn tick(app: &AppHandle, snapshot: &Snapshot, model: &std::path::Path) -> Option
     Some(Duration::from_millis(100))
 }
 
+fn autostart_requested() -> bool {
+    std::env::var("BAX_LASTSEEN_AUTOSTART")
+        .ok()
+        .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE"))
+}
+
 pub(super) fn install(app: &AppHandle, mut snapshots: watch::Receiver<Arc<Snapshot>>) {
     let bridge = Bridge::default();
-    bridge.lock().refresh_colors();
+    {
+        let mut session = bridge.lock();
+        session.refresh_colors();
+        if autostart_requested() {
+            session.enabled = true;
+        }
+    }
     app.manage(bridge);
     if let Err(error) = install_menu(app) {
         tracing::error!(error = %error, "添加最后目击托盘菜单失败");
@@ -380,6 +406,7 @@ pub(super) enum Action {
     Enable(bool),
     Clear,
     Refresh,
+    Preview,
     Backend(String),
     Save(Options),
 }
@@ -405,6 +432,7 @@ async fn control(app: &AppHandle, action: Action) -> Result<(), String> {
             }
         }
         Action::Refresh => bridge.lock().refresh_colors(),
+        Action::Preview => return Err("预览请求须经控制入口执行".into()),
         Action::Backend(_) | Action::Save(_) => {
             let _save = bridge.save.lock().await;
             if bridge.lock().closed {
@@ -420,7 +448,7 @@ async fn control(app: &AppHandle, action: Action) -> Result<(), String> {
                 _ => return Err("不支持的控制请求".into()),
             };
             if !options.valid() {
-                return Err("请检查采集方式、帧率和保留时长".into());
+                return Err("请检查采集方式、推理后端、帧率、保留时长和排除区域".into());
             }
             state
                 .engine
@@ -446,8 +474,42 @@ pub(super) fn lastseen_status(app: AppHandle) -> Value {
     })
 }
 
+fn preview_json(frame: &PreviewFrame) -> Value {
+    json!({
+        "frame": frame.frame,
+        "width": frame.width,
+        "height": frame.height,
+        "image": format!("data:image/png;base64,{}", STANDARD.encode(&frame.png)),
+        "detections": frame.detections,
+        "minimap": frame.minimap,
+        "bax": frame.bax,
+        "exclusions": frame.exclusions,
+        "hud": frame.hud,
+    })
+}
+
 #[tauri::command]
 pub(super) async fn lastseen_control(app: AppHandle, action: Action) -> Result<Value, String> {
+    if matches!(action, Action::Preview) {
+        let handle = {
+            let bridge = app.state::<Bridge>();
+            let session = bridge.lock();
+            if session.closed {
+                return Err("扩展工作线程已停止".into());
+            }
+            session
+                .runtime
+                .as_ref()
+                .map(Runtime::preview_handle)
+                .ok_or_else(|| "当前未在运行最后目击，请先在对局中开启后再截取预览".to_owned())?
+        };
+        let frame =
+            tauri::async_runtime::spawn_blocking(move || handle.capture(Duration::from_secs(15)))
+                .await
+                .map_err(|e| format!("预览任务异常: {e}"))?
+                .map_err(|e| e.to_string())?;
+        return Ok(preview_json(&frame));
+    }
     control(&app, action).await?;
     sync_menu(&app);
     Ok(lastseen_status(app))
@@ -527,5 +589,55 @@ mod tests {
         assert_eq!(map_key("蜿蜒之河"), "green_forest_day");
         assert_eq!(map_key(" Narva Ice Fortress "), "snow_high_contrast");
         assert_eq!(map_key("鲁达森林"), "鲁达森林");
+    }
+
+    #[test]
+    fn options_support_legacy_json_and_validate_vision_fields() {
+        let legacy: Options = serde_json::from_value(json!({
+            "backend": "dxgi",
+            "targetFps": 60,
+            "ttlSec": 15.0,
+            "overrides": [null, null, null, null, null, null, null, null, null, null, null]
+        }))
+        .expect("旧版配置应向后兼容");
+        assert_eq!(legacy.inference_backend, "auto");
+        assert!(legacy.exclusions.is_empty());
+        assert!(legacy.valid());
+
+        let mut custom = legacy.clone();
+        custom.inference_backend = "cpu".into();
+        custom.exclusions = vec![[0.1, 0.2, 0.3, 0.4]];
+        assert!(custom.valid());
+        custom.inference_backend = "directml".into();
+        assert!(custom.valid());
+        custom.inference_backend = "cuda".into();
+        assert!(!custom.valid());
+
+        custom.inference_backend = "auto".into();
+        custom.exclusions = vec![[0.1, 0.2, 0.3, 0.4]; 17];
+        assert!(!custom.valid());
+        custom.exclusions = vec![[0.5, 0.2, 0.5, 0.4]];
+        assert!(!custom.valid());
+
+        let act: Action = serde_json::from_value(json!("preview")).expect("preview action");
+        assert!(matches!(act, Action::Preview));
+
+        let v = preview_json(&PreviewFrame {
+            frame: 7,
+            width: 960,
+            height: 540,
+            png: vec![1, 2, 3],
+            detections: vec![[0.1, 0.2, 0.3, 0.4]],
+            minimap: Some([0.0, 0.7, 0.2, 1.0]),
+            bax: None,
+            exclusions: vec![[0.2, 0.2, 0.4, 0.4]],
+            hud: vec![[0.0, 0.0, 0.2, 0.4]],
+        });
+        assert_eq!(v["frame"], 7);
+        assert_eq!(v["image"], "data:image/png;base64,AQID");
+        assert_eq!(
+            v["exclusions"].as_array().expect("exclusions 数组").len(),
+            1
+        );
     }
 }

@@ -2,7 +2,7 @@
 use crate::common::{WindowConfig, WindowGeometry};
 use windows::{
     Win32::{
-        Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::Gdi::ClientToScreen,
         System::LibraryLoader::GetModuleHandleW,
         UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
@@ -11,6 +11,14 @@ use windows::{
 };
 
 const CLASS: PCWSTR = w!("LastSeen.Overlay.Composition");
+const OVERLAY_EX_STYLE: WINDOW_EX_STYLE = WINDOW_EX_STYLE(
+    WS_EX_NOREDIRECTIONBITMAP.0
+        | WS_EX_LAYERED.0
+        | WS_EX_NOACTIVATE.0
+        | WS_EX_TOPMOST.0
+        | WS_EX_TRANSPARENT.0
+        | WS_EX_TOOLWINDOW.0,
+);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct View {
@@ -92,7 +100,7 @@ impl Window {
                 return Err(Error::from_thread());
             }
             let hwnd = match CreateWindowExW(
-                WS_EX_NOREDIRECTIONBITMAP | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TRANSPARENT,
+                OVERLAY_EX_STYLE,
                 CLASS,
                 w!("LastSeen HUD"),
                 WS_POPUP,
@@ -111,6 +119,11 @@ impl Window {
                     return Err(e);
                 }
             };
+            if let Err(e) = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA) {
+                let _ = DestroyWindow(hwnd);
+                let _ = UnregisterClassW(CLASS, Some(instance));
+                return Err(e);
+            }
             let window = Self {
                 hwnd,
                 instance,
@@ -171,5 +184,21 @@ impl Drop for Window {
             let _ = DestroyWindow(self.hwnd);
             let _ = UnregisterClassW(CLASS, Some(self.instance));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overlay_style_enables_cross_process_click_through() {
+        let raw = OVERLAY_EX_STYLE.0;
+        assert_ne!(raw & WS_EX_NOREDIRECTIONBITMAP.0, 0);
+        assert_ne!(raw & WS_EX_LAYERED.0, 0);
+        assert_ne!(raw & WS_EX_TRANSPARENT.0, 0);
+        assert_ne!(raw & WS_EX_NOACTIVATE.0, 0);
+        assert_ne!(raw & WS_EX_TOPMOST.0, 0);
+        assert_ne!(raw & WS_EX_TOOLWINDOW.0, 0);
     }
 }

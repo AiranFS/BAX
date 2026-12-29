@@ -224,7 +224,7 @@ fn eval_one_res(
         let g = gpu.process_gpu_texture(&tex, w, h, cfg, &[], true)?;
         let t0 = Instant::now();
         let d = det.detect_from_gpu(&g, cfg, Some(model));
-        if model.last_ms > 0. && model.status == "DirectML" {
+        if model.last_ms > 0. && model.backend() != "geometry" {
             inference.push(model.last_ms);
         }
         let d_ms = t0.elapsed().as_secs_f32() * 1000.0;
@@ -391,7 +391,10 @@ pub fn run_static_eval(
 ) -> Result<serde_json::Value> {
     let img = super::read_image(shot_path)?;
     let gt: GtFile = serde_json::from_str(&std::fs::read_to_string(gt_path)?)?;
-    let mut model = crate::vision::CandidateClassifier::new(model_path);
+    let mut model = crate::vision::CandidateClassifier::with_backend(
+        model_path,
+        &cfg.detector.inference_backend,
+    );
     let d3d = SharedD3DDevice::new()?;
     let mut gpu = GpuVisionPipeline::new(d3d)?;
 

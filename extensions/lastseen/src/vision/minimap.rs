@@ -67,78 +67,81 @@ impl MinimapAuxTracker {
         let mut visited = vec![false; rw * rh];
         let mut queue = Vec::with_capacity(64);
 
+        let mut band_map: [Option<&crate::common::WarmBandConfig>; 7] = [None; 7];
         for (b_idx, band_cfg) in cfg.detector.warm_bands.iter().enumerate().take(6) {
-            if !band_cfg.enabled {
-                continue;
+            if band_cfg.enabled {
+                band_map[b_idx + 1] = Some(band_cfg);
             }
-            let target_bid = (b_idx + 1) as u8;
-            visited.fill(false);
+        }
 
-            for y in border_margin..(rh.saturating_sub(border_margin)) {
-                for x in border_margin..(rw.saturating_sub(border_margin)) {
-                    let idx = y * rw + x;
-                    if visited[idx] || unpack_minimap_band(mm_patch.data[idx]) != target_bid {
-                        continue;
-                    }
-                    visited[idx] = true;
-                    queue.clear();
-                    queue.push((x, y));
-                    let mut head = 0usize;
-                    let (mut min_x, mut max_x, mut min_y, mut max_y) = (x, x, y, y);
-                    let mut sum_x = 0usize;
-                    let mut sum_y = 0usize;
-                    let mut area = 0usize;
+        for y in border_margin..(rh.saturating_sub(border_margin)) {
+            for x in border_margin..(rw.saturating_sub(border_margin)) {
+                let idx = y * rw + x;
+                if visited[idx] {
+                    continue;
+                }
+                let target_bid = unpack_minimap_band(mm_patch.data[idx]);
+                let Some(band_cfg) = band_map.get(target_bid as usize).and_then(|b| *b) else {
+                    continue;
+                };
+                visited[idx] = true;
+                queue.clear();
+                queue.push((x, y));
+                let mut head = 0usize;
+                let (mut min_x, mut max_x, mut min_y, mut max_y) = (x, x, y, y);
+                let mut sum_x = 0usize;
+                let mut sum_y = 0usize;
+                let mut area = 0usize;
 
-                    while head < queue.len() {
-                        let (cx, cy) = queue[head];
-                        head += 1;
-                        min_x = min_x.min(cx);
-                        max_x = max_x.max(cx);
-                        min_y = min_y.min(cy);
-                        max_y = max_y.max(cy);
-                        sum_x += cx;
-                        sum_y += cy;
-                        area += 1;
+                while head < queue.len() {
+                    let (cx, cy) = queue[head];
+                    head += 1;
+                    min_x = min_x.min(cx);
+                    max_x = max_x.max(cx);
+                    min_y = min_y.min(cy);
+                    max_y = max_y.max(cy);
+                    sum_x += cx;
+                    sum_y += cy;
+                    area += 1;
 
-                        let ny0 = cy.saturating_sub(1);
-                        let ny1 = (cy + 1).min(rh - 1);
-                        let nx0 = cx.saturating_sub(1);
-                        let nx1 = (cx + 1).min(rw - 1);
-                        for ny in ny0..=ny1 {
-                            for nx in nx0..=nx1 {
-                                let nidx = ny * rw + nx;
-                                if !visited[nidx]
-                                    && unpack_minimap_band(mm_patch.data[nidx]) == target_bid
-                                {
-                                    visited[nidx] = true;
-                                    queue.push((nx, ny));
-                                }
+                    let ny0 = cy.saturating_sub(1);
+                    let ny1 = (cy + 1).min(rh - 1);
+                    let nx0 = cx.saturating_sub(1);
+                    let nx1 = (cx + 1).min(rw - 1);
+                    for ny in ny0..=ny1 {
+                        for nx in nx0..=nx1 {
+                            let nidx = ny * rw + nx;
+                            if !visited[nidx]
+                                && unpack_minimap_band(mm_patch.data[nidx]) == target_bid
+                            {
+                                visited[nidx] = true;
+                                queue.push((nx, ny));
                             }
                         }
                     }
+                }
 
-                    if min_x <= border_margin
-                        || min_y <= border_margin
-                        || max_x + 1 >= rw - border_margin
-                        || max_y + 1 >= rh - border_margin
-                    {
-                        continue;
-                    }
-                    let dw = max_x - min_x + 1;
-                    let dh = max_y - min_y + 1;
-                    if dw < min_side || dh < min_side || dw > max_side || dh > max_side {
-                        continue;
-                    }
-                    let fill = area as f32 / (dw * dh).max(1) as f32;
-                    let aspect = (dw as f32 / dh.max(1) as f32).max(dh as f32 / dw.max(1) as f32);
-                    if fill >= 0.65 && aspect <= 1.38 {
-                        dots.push(MinimapDot {
-                            cx: mm_patch.x as f32 + sum_x as f32 / area as f32,
-                            cy: mm_patch.y as f32 + sum_y as f32 / area as f32,
-                            color_band: band_cfg.name.clone(),
-                            area: area as u32,
-                        });
-                    }
+                if min_x <= border_margin
+                    || min_y <= border_margin
+                    || max_x + 1 >= rw - border_margin
+                    || max_y + 1 >= rh - border_margin
+                {
+                    continue;
+                }
+                let dw = max_x - min_x + 1;
+                let dh = max_y - min_y + 1;
+                if dw < min_side || dh < min_side || dw > max_side || dh > max_side {
+                    continue;
+                }
+                let fill = area as f32 / (dw * dh).max(1) as f32;
+                let aspect = (dw as f32 / dh.max(1) as f32).max(dh as f32 / dw.max(1) as f32);
+                if fill >= 0.65 && aspect <= 1.38 {
+                    dots.push(MinimapDot {
+                        cx: mm_patch.x as f32 + sum_x as f32 / area as f32,
+                        cy: mm_patch.y as f32 + sum_y as f32 / area as f32,
+                        color_band: band_cfg.name.clone(),
+                        area: area as u32,
+                    });
                 }
             }
         }

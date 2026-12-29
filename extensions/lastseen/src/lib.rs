@@ -11,5 +11,6 @@ mod runtime;
 #[forbid(unsafe_code)]
 mod tracker;
 mod vision;
+pub use common::PreviewFrame;
 pub use eval::run_eval;
-pub use runtime::{Runtime, Settings};
+pub use runtime::{PreviewHandle, Runtime, Settings};

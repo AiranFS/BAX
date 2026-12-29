@@ -23,7 +23,8 @@ use windows::core::PCSTR;
 
 pub const TILE_SIZE: u32 = 16;
 pub const MAX_WARM_BANDS: usize = 6;
-pub const MAX_HUD_RECTS: usize = 20;
+// 4 个内建区、16 个自定义区、10 个头像和 1 个比分区。信息窗另存于 InfoRect。
+pub const MAX_HUD_RECTS: usize = 32;
 pub const MAX_OVERLAY_RECTS: usize = 128;
 
 /// Packed R32_UINT layout emitted per pixel by GPU Compute Shader:
@@ -140,7 +141,7 @@ cbuffer VisionParams : register(b0) {
     uint4 MinimapRect;
     uint4 FriendlyTopbarRect;
     BandParam Bands[6];
-    uint4 HudRects[20];
+    uint4 HudRects[32];
     uint4 OverlayRects[128];
     uint4 Slots[11];
     uint4 InfoRect;
@@ -434,6 +435,11 @@ pub struct GpuVisionPipeline {
     tile_buf: Option<ID3D11Buffer>,
     tile_uav: Option<ID3D11UnorderedAccessView>,
     tile_staging: Option<ID3D11Buffer>,
+}
+
+fn minimap_readback(detect: bool, enabled: bool, rect: [u32; 4]) -> Option<[u32; 4]> {
+    let [l, t, r, b] = rect;
+    (detect && enabled && r > l + 32 && b > t + 32).then_some(rect)
 }
 
 impl GpuVisionPipeline {
@@ -765,7 +771,6 @@ impl GpuVisionPipeline {
     }
 
     fn build_params(
-        &self,
         cfg: &AppConfig,
         width: u32,
         height: u32,
@@ -897,7 +902,7 @@ impl GpuVisionPipeline {
         self.ensure_resources(width, height, luma_w, luma_h)?;
 
         let t0 = Instant::now();
-        let params = self.build_params(cfg, width, height, luma_w, luma_h, overlay_dirty_rects);
+        let params = Self::build_params(cfg, width, height, luma_w, luma_h, overlay_dirty_rects);
 
         let srv_desc = D3D11_SHADER_RESOURCE_VIEW_DESC {
             Format: DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -965,16 +970,8 @@ impl GpuVisionPipeline {
                 .CSSetUnorderedAccessViews(0, 3, Some(null_uavs.as_ptr()), None);
         }
 
-        // 1. Copy 640x360 luma (230 KB)
-        let luma_tex = self.luma_tex.as_ref().unwrap();
-        let luma_staging = self.luma_staging.as_ref().unwrap();
-        unsafe {
-            self.d3d.context.CopyResource(luma_staging, luma_tex);
-        }
-
+        // 摘要决定动态 ROI，优先入队；亮度和固定小地图无需等待 CPU 聚类。
         let mut readback_bytes = (luma_w * luma_h) as usize;
-
-        // Also copy TileSummary (57 KB) when detection is requested
         let mut tile_summary = Vec::new();
         if read_detection_rois {
             let tile_buf = self.tile_buf.as_ref().unwrap();
@@ -984,9 +981,69 @@ impl GpuVisionPipeline {
             }
             readback_bytes += (self.tiles_x * self.tiles_y * 4) as usize;
         }
+        let luma_tex = self.luma_tex.as_ref().unwrap();
+        let luma_staging = self.luma_staging.as_ref().unwrap();
+        unsafe {
+            self.d3d.context.CopyResource(luma_staging, luma_tex);
+        }
+        let mm_rect = minimap_readback(
+            read_detection_rois,
+            cfg.minimap.enabled,
+            params.minimap_rect,
+        );
+        let queue_patch = |[left, top, right, bottom]: [u32; 4]| {
+            let src_box = D3D11_BOX {
+                left,
+                top,
+                front: 0,
+                right,
+                bottom,
+                back: 1,
+            };
+            unsafe {
+                self.d3d.context.CopySubresourceRegion(
+                    self.packed_staging.as_ref().unwrap(),
+                    0,
+                    left,
+                    top,
+                    0,
+                    self.packed_tex.as_ref().unwrap(),
+                    0,
+                    Some(&src_box),
+                );
+            }
+        };
+        if let Some(rect) = mm_rect {
+            queue_patch(rect);
+        }
 
-        // Map luma staging
-        let mut luma_640 = vec![0u8; (luma_w * luma_h) as usize];
+        // 第一阶段等待本帧 Dispatch 和摘要复制。仅运动帧直接在亮度 Map 同步。
+        let clusters = if read_detection_rois {
+            let tile_staging = self.tile_staging.as_ref().unwrap();
+            let ntiles = (self.tiles_x * self.tiles_y) as usize;
+            tile_summary.reserve_exact(ntiles);
+            unsafe {
+                let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+                self.d3d
+                    .context
+                    .Map(tile_staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+                    .context("映射 TileSummary Staging 失败")?;
+                let src = core::slice::from_raw_parts(mapped.pData as *const u32, ntiles);
+                tile_summary.extend_from_slice(src);
+                self.d3d.context.Unmap(tile_staging, 0);
+            }
+            let clusters =
+                cluster_active_tiles(&tile_summary, self.tiles_x, self.tiles_y, width, height);
+            for &rect in &clusters {
+                queue_patch(rect);
+            }
+            clusters
+        } else {
+            Vec::new()
+        };
+
+        // 动态区域已入队，在等待 PackedMask 前处理亮度，所有 Map 均计入 gpu_wall_ms。
+        let mut luma_640 = Vec::with_capacity((luma_w * luma_h) as usize);
         unsafe {
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
             self.d3d
@@ -997,140 +1054,38 @@ impl GpuVisionPipeline {
             let base = mapped.pData as *const u8;
             for y in 0..(luma_h as usize) {
                 let src_row = core::slice::from_raw_parts(base.add(y * pitch), luma_w as usize);
-                luma_640[y * (luma_w as usize)..(y + 1) * (luma_w as usize)]
-                    .copy_from_slice(src_row);
+                luma_640.extend_from_slice(src_row);
             }
             self.d3d.context.Unmap(luma_staging, 0);
         }
 
-        let mut roi_patches = Vec::new();
+        let mut roi_patches = Vec::with_capacity(clusters.len());
         let mut minimap_patch = None;
-
-        if read_detection_rois {
-            let tile_staging = self.tile_staging.as_ref().unwrap();
-            let ntiles = (self.tiles_x * self.tiles_y) as usize;
-            tile_summary.resize(ntiles, 0u32);
+        if !clusters.is_empty() || mm_rect.is_some() {
+            let packed_staging = self.packed_staging.as_ref().unwrap();
             unsafe {
                 let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
                 self.d3d
                     .context
-                    .Map(tile_staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
-                    .context("映射 TileSummary Staging 失败")?;
-                let src = core::slice::from_raw_parts(mapped.pData as *const u32, ntiles);
-                tile_summary.copy_from_slice(src);
-                self.d3d.context.Unmap(tile_staging, 0);
-            }
+                    .Map(packed_staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+                    .context("映射 PackedMask Staging 失败")?;
+                let pitch_u32 = (mapped.RowPitch as usize) / 4;
+                let base = mapped.pData as *const u32;
 
-            // Cluster active warm tiles into tight padded bounding rects, then CopySubresourceRegion ONLY those rects!
-            let clusters =
-                cluster_active_tiles(&tile_summary, self.tiles_x, self.tiles_y, width, height);
-            let packed_tex = self.packed_tex.as_ref().unwrap();
-            let packed_staging = self.packed_staging.as_ref().unwrap();
-
-            for &[rx1, ry1, rx2, ry2] in &clusters {
-                let src_box = D3D11_BOX {
-                    left: rx1,
-                    top: ry1,
-                    front: 0,
-                    right: rx2,
-                    bottom: ry2,
-                    back: 1,
+                let mut read_patch = |[x, y, right, bottom]: [u32; 4]| {
+                    let w = right - x;
+                    let h = bottom - y;
+                    let mut data = Vec::with_capacity(w as usize * h as usize);
+                    for row in y..bottom {
+                        let src = base.add(row as usize * pitch_u32 + x as usize);
+                        data.extend_from_slice(core::slice::from_raw_parts(src, w as usize));
+                    }
+                    readback_bytes += data.len() * 4;
+                    PackedRoiPatch { x, y, w, h, data }
                 };
-                unsafe {
-                    self.d3d.context.CopySubresourceRegion(
-                        packed_staging,
-                        0,
-                        rx1,
-                        ry1,
-                        0,
-                        packed_tex,
-                        0,
-                        Some(&src_box),
-                    );
-                }
-            }
-
-            let mm_rect = if cfg.minimap.enabled {
-                let r = params.minimap_rect;
-                if r[2] > r[0] + 32 && r[3] > r[1] + 32 {
-                    let src_box = D3D11_BOX {
-                        left: r[0],
-                        top: r[1],
-                        front: 0,
-                        right: r[2],
-                        bottom: r[3],
-                        back: 1,
-                    };
-                    unsafe {
-                        self.d3d.context.CopySubresourceRegion(
-                            packed_staging,
-                            0,
-                            r[0],
-                            r[1],
-                            0,
-                            packed_tex,
-                            0,
-                            Some(&src_box),
-                        );
-                    }
-                    Some(r)
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-
-            if !clusters.is_empty() || mm_rect.is_some() {
-                unsafe {
-                    let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-                    self.d3d
-                        .context
-                        .Map(packed_staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
-                        .context("映射 PackedMask Staging 失败")?;
-                    let pitch_u32 = (mapped.RowPitch as usize) / 4;
-                    let base = mapped.pData as *const u32;
-
-                    for &[rx1, ry1, rx2, ry2] in &clusters {
-                        let rw = (rx2 - rx1) as usize;
-                        let rh = (ry2 - ry1) as usize;
-                        let mut buf = vec![0u32; rw * rh];
-                        for row in 0..rh {
-                            let src_ptr = base.add((ry1 as usize + row) * pitch_u32 + rx1 as usize);
-                            let src_slice = core::slice::from_raw_parts(src_ptr, rw);
-                            buf[row * rw..(row + 1) * rw].copy_from_slice(src_slice);
-                        }
-                        readback_bytes += rw * rh * 4;
-                        roi_patches.push(PackedRoiPatch {
-                            x: rx1,
-                            y: ry1,
-                            w: rw as u32,
-                            h: rh as u32,
-                            data: buf,
-                        });
-                    }
-
-                    if let Some([mx1, my1, mx2, my2]) = mm_rect {
-                        let rw = (mx2 - mx1) as usize;
-                        let rh = (my2 - my1) as usize;
-                        let mut buf = vec![0u32; rw * rh];
-                        for row in 0..rh {
-                            let src_ptr = base.add((my1 as usize + row) * pitch_u32 + mx1 as usize);
-                            let src_slice = core::slice::from_raw_parts(src_ptr, rw);
-                            buf[row * rw..(row + 1) * rw].copy_from_slice(src_slice);
-                        }
-                        readback_bytes += rw * rh * 4;
-                        minimap_patch = Some(PackedRoiPatch {
-                            x: mx1,
-                            y: my1,
-                            w: rw as u32,
-                            h: rh as u32,
-                            data: buf,
-                        });
-                    }
-
-                    self.d3d.context.Unmap(packed_staging, 0);
-                }
+                roi_patches.extend(clusters.into_iter().map(&mut read_patch));
+                minimap_patch = mm_rect.map(read_patch);
+                self.d3d.context.Unmap(packed_staging, 0);
             }
         }
 
@@ -1240,4 +1195,61 @@ pub fn cluster_active_tiles(
     }
 
     merged
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_hud_keeps_portraits_and_score_with_independent_motion_mask() {
+        let mut cfg = AppConfig::default();
+        let zones = &mut cfg.detector.hud_exclusions_norm;
+        let builtins = zones.len();
+        for zone in zones.iter_mut() {
+            zone.enabled = true;
+        }
+        zones.extend((0..16).map(|i| crate::common::ExclusionZone {
+            name: format!("test_{i}"),
+            enabled: true,
+            rect: [i as f32 / 32., 0.25, 0.75, 0.5],
+        }));
+        cfg.exclude_screen = Some([1, 2, 3, 4]);
+        let dirty = [[0., 0., 2560., 1440.]; 129];
+        let p = GpuVisionPipeline::build_params(&cfg, 2560, 1440, 640, 360, &dirty);
+        let clean = GpuVisionPipeline::build_params(&cfg, 2560, 1440, 640, 360, &[]);
+        let first_slot = builtins + 16;
+        assert_eq!(p.num_hud_rects as usize, first_slot + 11);
+        assert_eq!(p.hud_rects[first_slot - 1], [1200, 360, 1920, 720]);
+        assert_eq!(p.hud_rects[first_slot], [864, 10, 920, 65]);
+        assert_eq!(p.hud_rects[first_slot + 9], [1640, 10, 1696, 65]);
+        assert_eq!(p.hud_rects[first_slot + 10], [1188, 46, 1382, 81]);
+        assert_eq!(p.info_rect, [1, 2, 3, 4]);
+        assert_eq!(p.hud_rects, clean.hud_rects);
+        assert_eq!(p.num_hud_rects, clean.num_hud_rects);
+        assert_eq!(p.num_overlay_rects, 128);
+        assert_eq!(clean.num_overlay_rects, 0);
+        assert_eq!(p.overlay_rects[127], [0, 0, 2560, 1440]);
+        assert_eq!(MAX_OVERLAY_RECTS, 128);
+        assert!(VISION_HLSL.contains(&format!("uint4 HudRects[{MAX_HUD_RECTS}];")));
+        assert!(VISION_HLSL.contains("uint4 OverlayRects[128];"));
+        let (detect, motion) = VISION_HLSL
+            .split_once("void CSMain")
+            .unwrap()
+            .1
+            .split_once("if (px < LumaW")
+            .unwrap();
+        assert!(!detect.contains("OverlayRects"));
+        assert!(motion.contains("OverlayRects[k]"));
+    }
+
+    #[test]
+    fn minimap_copy_requires_detection_and_both_dimensions_over_32() {
+        let rect = [5, 8, 38, 41];
+        assert_eq!(minimap_readback(true, true, rect), Some(rect));
+        assert_eq!(minimap_readback(false, true, rect), None);
+        assert_eq!(minimap_readback(true, false, rect), None);
+        assert_eq!(minimap_readback(true, true, [5, 8, 37, 41]), None);
+        assert_eq!(minimap_readback(true, true, [5, 8, 38, 40]), None);
+    }
 }

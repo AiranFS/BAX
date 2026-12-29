@@ -5,8 +5,8 @@ use crate::capture::{
     find_game_window, query_window_geometry,
 };
 use crate::common::{
-    AppConfig, ControlCommand, FrameTimings, MotionEstimate, RenderScene, TelemetryHistory,
-    WindowGeometry,
+    AppConfig, ControlCommand, FrameTimings, MotionEstimate, PreviewRaw, RenderScene,
+    TelemetryHistory, WindowGeometry,
 };
 use crate::tracker::MultiTargetTracker;
 use crate::vision::{
@@ -14,12 +14,18 @@ use crate::vision::{
 };
 use arc_swap::ArcSwap;
 use crossbeam_channel::{Receiver, Sender, bounded};
+use parking_lot::Mutex;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use tracing::{info, warn};
+
+pub type PreviewWaiter = Sender<Result<PreviewRaw, String>>;
+pub type PreviewWaiters = Arc<Mutex<Vec<PreviewWaiter>>>;
+type PreviewRgba = Result<(u32, u32, Vec<u8>), String>;
+type PreviewPayload = (PreviewRgba, Vec<PreviewWaiter>);
 
 struct VisionPacket {
     cfg: Arc<AppConfig>,
@@ -36,6 +42,7 @@ struct VisionPacket {
     capture_fps: f32,
     is_detection_frame: bool,
     direct_surface: bool,
+    preview: Option<PreviewPayload>,
 }
 
 #[derive(Clone)]
@@ -51,6 +58,7 @@ pub struct PipelineHandles {
     pub render: Arc<ArcSwap<(f32, f32, u64)>>,
     pub cmd_tx: Sender<ControlCommand>,
     pub shutdown: Arc<AtomicBool>,
+    pub preview_waiters: PreviewWaiters,
 }
 
 pub struct PipelineHandle {
@@ -79,6 +87,7 @@ pub fn start_vision_pipeline(initial_cfg: AppConfig) -> PipelineHandle {
     let geometry = Arc::new(ArcSwap::from_pointee(None));
     let telemetry = Arc::new(TelemetryHistory::new(240));
     let shutdown = Arc::new(AtomicBool::new(false));
+    let preview_waiters = Arc::new(Mutex::new(Vec::new()));
     let (cmd_tx, cmd_rx) = bounded::<ControlCommand>(32);
 
     let handles = PipelineHandles {
@@ -93,6 +102,7 @@ pub fn start_vision_pipeline(initial_cfg: AppConfig) -> PipelineHandle {
         telemetry: Arc::clone(&telemetry),
         cmd_tx: cmd_tx.clone(),
         shutdown: Arc::clone(&shutdown),
+        preview_waiters: Arc::clone(&preview_waiters),
     };
 
     let (pkt_tx, pkt_rx) = bounded::<VisionPacket>(1);
@@ -270,9 +280,15 @@ fn capture_motion_loop(h: PipelineHandles, pkt_tx: Sender<VisionPacket>) {
         };
 
         // Backpressure is applied BEFORE updating temporal state. Every computed delta is delivered.
-        if !gpu_cap.is_new || pkt_tx.is_full() {
+        let has_preview_waiter = !h.preview_waiters.lock().is_empty();
+        if (!gpu_cap.is_new && !has_preview_waiter) || pkt_tx.is_full() {
             continue;
         }
+        let preview_waiters = if has_preview_waiter {
+            std::mem::take(&mut *h.preview_waiters.lock())
+        } else {
+            Vec::new()
+        };
         frame_seq += 1;
         let ts = start_epoch.elapsed().as_secs_f64();
 
@@ -283,7 +299,16 @@ fn capture_motion_loop(h: PipelineHandles, pkt_tx: Sender<VisionPacket>) {
             Vec::new()
         };
 
-        let is_detection_frame = smooth_cap_fps <= 65.0 || frame_seq.is_multiple_of(2);
+        let is_detection_frame =
+            !preview_waiters.is_empty() || smooth_cap_fps <= 65.0 || frame_seq.is_multiple_of(2);
+        let preview = if preview_waiters.is_empty() {
+            None
+        } else {
+            let rgba = d3d
+                .readback_texture_rgba(&gpu_cap.texture)
+                .map_err(|e| format!("预览截帧读回失败: {e:#}"));
+            Some((rgba, preview_waiters))
+        };
 
         let gpu_frame = match gpu_cs.process_gpu_texture(
             &gpu_cap.texture,
@@ -363,6 +388,7 @@ fn capture_motion_loop(h: PipelineHandles, pkt_tx: Sender<VisionPacket>) {
             window_res: [gpu_cap.width, gpu_cap.height],
             capture_fps: smooth_cap_fps,
             is_detection_frame,
+            preview,
         };
 
         if pkt_tx.try_send(pkt).is_err() {
@@ -377,6 +403,7 @@ fn capture_motion_loop(h: PipelineHandles, pkt_tx: Sender<VisionPacket>) {
             }
         }
     }
+    h.preview_waiters.lock().clear();
 }
 
 fn detect_track_loop(
@@ -386,6 +413,7 @@ fn detect_track_loop(
 ) {
     let mut detector = EnemyBadgeDetector::new();
     let mut model_path = String::new();
+    let mut requested_backend = String::new();
     let mut classifier = crate::vision::CandidateClassifier::new(std::path::Path::new(""));
     let mut minimap_trk = MinimapAuxTracker::new();
     let mut tracker = MultiTargetTracker::new();
@@ -431,10 +459,14 @@ fn detect_track_loop(
         }
         let cfg = pkt.cfg;
         if let Some(path) = &cfg.detector.onnx_classifier_path
-            && path != &model_path
+            && (path != &model_path || requested_backend != cfg.detector.inference_backend)
         {
             model_path = path.clone();
-            classifier = crate::vision::CandidateClassifier::new(std::path::Path::new(path));
+            requested_backend.clone_from(&cfg.detector.inference_backend);
+            classifier = crate::vision::CandidateClassifier::with_backend(
+                std::path::Path::new(path),
+                &requested_backend,
+            );
             h.model.store(Arc::new(classifier.status.clone()));
         }
         let mut detect_ms = 0.0f32;
@@ -445,6 +477,69 @@ fn detect_track_loop(
             let t_det = Instant::now();
             let dets = detector.detect_from_gpu(&pkt.gpu_frame, &cfg, Some(&mut classifier));
             detections = dets.len();
+            if let Some((rgba_res, waiters)) = pkt.preview {
+                let wf = pkt.gpu_frame.width.max(1) as f32;
+                let hf = pkt.gpu_frame.height.max(1) as f32;
+                let det_rects: Vec<[f32; 4]> = dets
+                    .iter()
+                    .filter_map(|d| {
+                        let rect = [
+                            (d.x / wf).clamp(0.0, 1.0),
+                            (d.y / hf).clamp(0.0, 1.0),
+                            ((d.x + d.w) / wf).clamp(0.0, 1.0),
+                            ((d.y + d.h) / hf).clamp(0.0, 1.0),
+                        ];
+                        (rect[0] < rect[2] && rect[1] < rect[3]).then_some(rect)
+                    })
+                    .collect();
+                let minimap = cfg.minimap.enabled.then_some(cfg.minimap.roi_norm);
+                let bax = cfg.exclude_screen.and_then(|[l, t, r, b]| {
+                    let rect = [
+                        (l as f32 / wf).clamp(0.0, 1.0),
+                        (t as f32 / hf).clamp(0.0, 1.0),
+                        (r as f32 / wf).clamp(0.0, 1.0),
+                        (b as f32 / hf).clamp(0.0, 1.0),
+                    ];
+                    (rect[0] < rect[2] && rect[1] < rect[3]).then_some(rect)
+                });
+                let exclusions: Vec<[f32; 4]> = cfg
+                    .detector
+                    .hud_exclusions_norm
+                    .iter()
+                    .filter(|e| e.enabled && e.name.starts_with("custom_"))
+                    .map(|e| e.rect)
+                    .collect();
+                let hud: Vec<[f32; 4]> = cfg
+                    .detector
+                    .hud_exclusions_norm
+                    .iter()
+                    .filter(|e| e.enabled && !e.name.starts_with("custom_"))
+                    .map(|e| e.rect)
+                    .collect();
+                match rgba_res {
+                    Ok((w, h_px, rgba)) => {
+                        let raw = PreviewRaw {
+                            frame_seq: pkt.frame_seq,
+                            width: w,
+                            height: h_px,
+                            rgba,
+                            detections: det_rects,
+                            minimap,
+                            bax,
+                            exclusions,
+                            hud,
+                        };
+                        for tx in waiters {
+                            let _ = tx.try_send(Ok(raw.clone()));
+                        }
+                    }
+                    Err(msg) => {
+                        for tx in waiters {
+                            let _ = tx.try_send(Err(msg.clone()));
+                        }
+                    }
+                }
+            }
             if **h.model.load() != classifier.status {
                 h.model.store(Arc::new(classifier.status.clone()));
             }
@@ -529,6 +624,7 @@ fn detect_track_loop(
         h.telemetry.push(FrameTimings {
             timestamp_sec: pkt.timestamp_sec,
             capture_ms: pkt.capture_ms,
+            inference_backend: classifier.backend().into(),
             gpu_cs_ms: pkt.gpu_frame.gpu_cs_ms,
             gpu_wall_ms: pkt.gpu_frame.gpu_wall_ms,
             readback_bytes: pkt.gpu_frame.readback_bytes,

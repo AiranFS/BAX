@@ -492,12 +492,15 @@ fn run_camera_scenario(
     let vh = 720u32;
     let mut est = CameraMotionEstimator::new();
     let mut det = EnemyBadgeDetector::new();
-    let mut model = crate::vision::CandidateClassifier::new(Path::new(
-        cfg.detector
-            .onnx_classifier_path
-            .as_deref()
-            .unwrap_or_default(),
-    ));
+    let mut model = crate::vision::CandidateClassifier::with_backend(
+        Path::new(
+            cfg.detector
+                .onnx_classifier_path
+                .as_deref()
+                .unwrap_or_default(),
+        ),
+        &cfg.detector.inference_backend,
+    );
     let mut trk = MultiTargetTracker::new();
 
     let mut visible_frames = 0usize;
@@ -643,6 +646,7 @@ pub fn run_dynamic_eval_with_gt(
     image_path: &Path,
     gt_path: Option<&Path>,
     model_path: &Path,
+    inference_backend: &str,
 ) -> Result<serde_json::Value> {
     let img = super::read_image(image_path)?;
     let (ww, wh) = img.dimensions();
@@ -727,6 +731,7 @@ pub fn run_dynamic_eval_with_gt(
     let badge = (scaled.width(), scaled.height(), scaled.into_raw());
     let mut cfg = AppConfig::default();
     cfg.detector.onnx_classifier_path = Some(model_path.to_string_lossy().into_owned());
+    cfg.detector.inference_backend = inference_backend.to_owned();
 
     let lifecycle = run_lifecycle_test(&cfg);
     let anti_ghost = run_anti_ghost_test(&cfg);

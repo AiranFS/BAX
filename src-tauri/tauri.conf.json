@@ -47,7 +47,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDgyM0NCNTlBRTE0NDA0RUQKUldUdEJFVGhtclU4Z3BJNm9UUXgzb1pBeUpkd1pLb1RvQmVRd2RQeHdVK3ZrLy8zejY2UVFpVXoK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDgxQjNEMkI5QzQ4RDhFRDQKUldUVWpvM0V1ZEt6Z1FCV0ZrSy9VbVk3T2M1djBkTHYyWTR2TzJzTkxGcTNJcWpLMytFL3lGZG0K",
       "endpoints": [
         "https://github.com/AiranFS/BAX/releases/latest/download/latest.json"
       ],
